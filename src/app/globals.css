@@ -7,10 +7,21 @@
   --accent-roast: #b45309;
 }
 
+html,
 body {
   background-color: var(--bg-cream);
   color: var(--ink-espresso);
   font-family: var(--font-sans), ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  overflow-x: hidden;
+}
+
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
 }
 
 @media print {

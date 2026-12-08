@@ -212,28 +212,28 @@ export function QrScanner({ tables }: QrScannerProps) {
   };
 
   return (
-    <div className="rounded-3xl border border-stone-200 bg-white p-6 shadow-sm">
-      <div className="flex flex-wrap items-center justify-between gap-2">
+    <div className="rounded-2xl border border-stone-200 bg-white p-4 shadow-sm sm:rounded-3xl sm:p-6">
+      <div className="flex flex-col gap-3 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between">
         <div>
-          <span className="inline-flex items-center gap-1.5 rounded-full bg-amber-100 px-3 py-1 text-xs font-bold text-amber-900">
+          <span className="inline-flex items-center gap-1.5 rounded-full bg-amber-100 px-3 py-1 text-[11px] font-bold text-amber-900 sm:text-xs">
             <QrCode className="h-3.5 w-3.5" />
             Table QR Code Scanner
           </span>
-          <h2 className="mt-2 text-xl font-extrabold tracking-tight text-stone-900 sm:text-2xl">
+          <h2 className="mt-2 text-lg font-extrabold tracking-tight text-stone-900 sm:text-2xl">
             Scan Your Table QR to Order
           </h2>
-          <p className="mt-1 text-xs text-stone-500">
+          <p className="mt-1 text-xs leading-relaxed text-stone-500">
             Point your camera at the QR code on your cafe table to open your
             table menu, call a waiter, and pay online or in cash.
           </p>
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="grid w-full grid-cols-2 gap-2 sm:flex sm:w-auto sm:items-center">
           {scanning ? (
             <button
               type="button"
               onClick={stopCamera}
-              className="inline-flex items-center gap-1.5 rounded-xl border border-stone-300 bg-white px-3 py-2 text-xs font-bold text-stone-700 hover:bg-stone-50"
+              className="inline-flex items-center justify-center gap-1.5 rounded-xl border border-stone-300 bg-white px-3 py-2.5 text-xs font-bold text-stone-700 hover:bg-stone-50 active:scale-95 sm:py-2"
             >
               <CameraOff className="h-3.5 w-3.5" />
               Stop Camera
@@ -242,13 +242,13 @@ export function QrScanner({ tables }: QrScannerProps) {
             <button
               type="button"
               onClick={startCamera}
-              className="inline-flex items-center gap-1.5 rounded-xl bg-amber-800 px-3 py-2 text-xs font-bold text-white hover:bg-amber-900"
+              className="inline-flex items-center justify-center gap-1.5 rounded-xl bg-amber-800 px-3 py-2.5 text-xs font-bold text-white hover:bg-amber-900 active:scale-95 sm:py-2"
             >
               <Camera className="h-3.5 w-3.5" />
               Start Scanner
             </button>
           )}
-          <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl border border-stone-300 bg-white px-3 py-2 text-xs font-bold text-stone-700 hover:bg-stone-50">
+          <label className="inline-flex cursor-pointer items-center justify-center gap-1.5 rounded-xl border border-stone-300 bg-white px-3 py-2.5 text-xs font-bold text-stone-700 hover:bg-stone-50 active:scale-95 sm:py-2">
             <ImageUp className="h-3.5 w-3.5 text-amber-800" />
             Upload QR
             <input
@@ -262,12 +262,12 @@ export function QrScanner({ tables }: QrScannerProps) {
       </div>
 
       {/* Camera Viewport */}
-      <div className="relative mt-5 overflow-hidden rounded-2xl bg-stone-950">
+      <div className="relative mt-4 overflow-hidden rounded-2xl bg-stone-950 sm:mt-5">
         <video
           ref={videoRef}
           muted
           playsInline
-          className={`h-64 w-full object-cover sm:h-72 ${
+          className={`h-72 w-full object-cover sm:h-80 ${
             scanning ? "block" : "hidden"
           }`}
         />
@@ -275,12 +275,12 @@ export function QrScanner({ tables }: QrScannerProps) {
 
         {scanning ? (
           <div className="pointer-events-none absolute inset-0 flex items-center justify-center">
-            <div className="relative h-44 w-44 rounded-2xl border-2 border-amber-400/90 shadow-[0_0_0_9999px_rgba(0,0,0,0.45)]">
+            <div className="relative h-40 w-40 rounded-2xl border-2 border-amber-400/90 shadow-[0_0_0_9999px_rgba(0,0,0,0.45)] sm:h-48 sm:w-48">
               <ScanLine className="absolute inset-x-2 top-1/2 h-6 w-[calc(100%-1rem)] -translate-y-1/2 text-amber-300 animate-pulse" />
             </div>
           </div>
         ) : (
-          <div className="flex h-64 flex-col items-center justify-center px-6 text-center text-stone-300 sm:h-72">
+          <div className="flex h-72 flex-col items-center justify-center px-5 text-center text-stone-300 sm:h-80 sm:px-6">
             {detected ? (
               <>
                 <CheckCircle2 className="h-10 w-10 text-emerald-400" />
@@ -290,11 +290,11 @@ export function QrScanner({ tables }: QrScannerProps) {
               </>
             ) : (
               <>
-                <QrCode className="h-12 w-12 text-amber-400/80" />
-                <p className="mt-2 text-sm font-semibold text-white">
+                <QrCode className="h-11 w-11 text-amber-400/80 sm:h-12 sm:w-12" />
+                <p className="mt-2 text-xs font-semibold text-white sm:text-sm">
                   {cameraError || "Tap 'Start Scanner' to scan a table QR"}
                 </p>
-                <p className="mt-1 text-xs text-stone-400">
+                <p className="mt-1 text-[11px] text-stone-400 sm:text-xs">
                   Works with printed table QR codes from the cafe or QR PNGs.
                 </p>
               </>
@@ -304,30 +304,30 @@ export function QrScanner({ tables }: QrScannerProps) {
       </div>
 
       {/* Manual / Quick Table Picker Fallback */}
-      <div className="mt-5 border-t border-stone-100 pt-4">
-        <form onSubmit={handleManualGo} className="flex flex-wrap gap-2">
+      <div className="mt-4 border-t border-stone-100 pt-4 sm:mt-5">
+        <form onSubmit={handleManualGo} className="flex gap-2">
           <input
             type="text"
             value={manualCode}
             onChange={(e) => setManualCode(e.target.value)}
-            placeholder="Or type table number (e.g. T03 or 3)"
-            className="min-w-48 flex-1 rounded-xl border border-stone-200 px-3.5 py-2 text-xs text-stone-900 focus:border-amber-700 focus:outline-none"
+            placeholder="Table number (e.g. T03)"
+            className="min-w-0 flex-1 rounded-xl border border-stone-200 px-3 py-2.5 text-base text-stone-900 focus:border-amber-700 focus:outline-none sm:px-3.5 sm:py-2 sm:text-xs"
           />
           <button
             type="submit"
-            className="rounded-xl bg-stone-900 px-4 py-2 text-xs font-bold text-white hover:bg-stone-800"
+            className="shrink-0 rounded-xl bg-stone-900 px-4 py-2.5 text-xs font-bold text-white hover:bg-stone-800 active:scale-95 sm:py-2"
           >
-            Go to Table
+            Go
           </button>
         </form>
 
-        <div className="mt-3 flex flex-wrap gap-1.5">
+        <div className="mt-3 grid grid-cols-5 gap-1.5 sm:flex sm:flex-wrap">
           {tables.map((t) => (
             <button
               key={t.id}
               type="button"
               onClick={() => router.push(`/t/${t.code}`)}
-              className="rounded-lg border border-stone-200 bg-stone-50 px-2.5 py-1 text-[11px] font-bold text-stone-700 transition hover:border-amber-700 hover:bg-amber-50 hover:text-amber-900"
+              className="rounded-lg border border-stone-200 bg-stone-50 px-2 py-1.5 text-center text-[11px] font-bold text-stone-700 transition hover:border-amber-700 hover:bg-amber-50 hover:text-amber-900 active:scale-95 sm:px-2.5 sm:py-1"
             >
               {t.code}
             </button>

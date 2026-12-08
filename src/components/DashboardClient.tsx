@@ -367,7 +367,7 @@ export function DashboardClient({
     <div className="min-h-screen bg-stone-100 text-stone-900">
       {/* Top Admin Header */}
       <header className="no-print sticky top-0 z-30 border-b border-stone-200 bg-white/95 backdrop-blur-md">
-        <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-4 px-6 py-3.5">
+        <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-3 px-4 py-3 sm:gap-4 sm:px-6 sm:py-3.5">
           <div className="flex items-center gap-3">
             <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-stone-900 text-amber-400">
               <Store className="h-5 w-5" />
@@ -435,7 +435,7 @@ export function DashboardClient({
         </div>
 
         {/* Navigation Bar */}
-        <div className="mx-auto flex max-w-7xl gap-1 overflow-x-auto px-6 pb-2">
+        <div className="no-scrollbar mx-auto flex max-w-7xl gap-1 overflow-x-auto px-4 pb-2 sm:px-6">
           {[
             { id: "live", label: "Live Orders & Calls", icon: Activity },
             { id: "tables", label: "Tables & QR Codes", icon: QrCode },
@@ -463,7 +463,7 @@ export function DashboardClient({
         </div>
       </header>
 
-      <main className="mx-auto max-w-7xl px-6 py-6">
+      <main className="mx-auto max-w-7xl px-4 py-4 sm:px-6 sm:py-6">
         {banner && (
           <div className="no-print mb-4 rounded-xl bg-stone-900 px-4 py-2.5 text-xs font-semibold text-white shadow-sm">
             {banner}
@@ -966,8 +966,8 @@ export function DashboardClient({
               </button>
             </form>
 
-            <div className="overflow-hidden rounded-2xl border border-stone-200 bg-white shadow-xs">
-              <table className="w-full text-left text-xs">
+            <div className="overflow-x-auto rounded-2xl border border-stone-200 bg-white shadow-xs">
+              <table className="w-full min-w-[540px] text-left text-xs">
                 <thead className="border-b border-stone-200 bg-stone-50 text-[11px] uppercase text-stone-500">
                   <tr>
                     <th className="px-4 py-3">Item</th>
@@ -1326,11 +1326,11 @@ export function DashboardClient({
                         {new Date(log.createdAt).toLocaleTimeString()}
                       </span>
                     </div>
-                    <div className="mt-2 grid gap-2 md:grid-cols-2">
-                      <pre className="max-h-28 overflow-auto rounded-lg bg-stone-900 p-2 text-[10px] text-amber-200">
+                    <div className="mt-2 grid min-w-0 gap-2 md:grid-cols-2">
+                      <pre className="max-h-28 w-full max-w-full overflow-auto rounded-lg bg-stone-900 p-2 text-[10px] text-amber-200">
                         {log.payloadJson}
                       </pre>
-                      <pre className="max-h-28 overflow-auto rounded-lg bg-stone-800 p-2 text-[10px] text-emerald-200">
+                      <pre className="max-h-28 w-full max-w-full overflow-auto rounded-lg bg-stone-800 p-2 text-[10px] text-emerald-200">
                         {log.responseJson}
                       </pre>
                     </div>

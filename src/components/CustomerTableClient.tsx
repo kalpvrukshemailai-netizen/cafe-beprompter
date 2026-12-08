@@ -526,11 +526,31 @@ export function CustomerTableClient({
         {/* Top Brand Header */}
         <header className="sticky top-0 z-30 border-b border-stone-200/80 bg-[#fbf8f3]/95 px-4 pt-4 pb-3 backdrop-blur-md">
           <div className="flex items-start justify-between gap-2">
-            <div>
-              <div className="flex items-center gap-2">
-                <span className="inline-flex items-center gap-1 rounded-full bg-amber-900 px-2.5 py-0.5 text-[11px] font-semibold tracking-wide text-amber-50">
-                  {table.name}
-                </span>
+            <div className="min-w-0 flex-1">
+              <div className="flex flex-wrap items-center gap-1.5 sm:gap-2">
+                {allowTableSelect && allTables && allTables.length > 0 ? (
+                  <select
+                    aria-label="Select table"
+                    value={table.code}
+                    onChange={(e) => {
+                      const next = allTables.find(
+                        (t) => t.code === e.target.value
+                      );
+                      if (next) setTable(next);
+                    }}
+                    className="rounded-full bg-amber-900 px-2.5 py-0.5 text-[11px] font-semibold text-amber-50 focus:outline-none"
+                  >
+                    {allTables.map((t) => (
+                      <option key={t.id} value={t.code} className="text-stone-900">
+                        {t.name}
+                      </option>
+                    ))}
+                  </select>
+                ) : (
+                  <span className="inline-flex items-center gap-1 rounded-full bg-amber-900 px-2.5 py-0.5 text-[11px] font-semibold tracking-wide text-amber-50">
+                    {table.name}
+                  </span>
+                )}
                 <span className="text-[11px] font-medium text-stone-500">
                   {table.zone}
                 </span>
@@ -553,7 +573,7 @@ export function CustomerTableClient({
               <p className="text-xs text-stone-500">{settings.tagline}</p>
             </div>
 
-            <div className="flex flex-col items-end gap-1.5">
+            <div className="flex shrink-0 flex-col items-end gap-1.5">
               <button
                 onClick={() => setWaiterModalOpen(true)}
                 className="inline-flex items-center gap-1.5 rounded-full bg-stone-900 px-3 py-1.5 text-xs font-semibold text-white shadow-sm transition hover:bg-stone-800 active:scale-95"
@@ -654,7 +674,7 @@ export function CustomerTableClient({
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
                 placeholder="Search coffee, sourdough, cheesecake..."
-                className="w-full rounded-xl border border-stone-200 bg-white py-2.5 pr-3 pl-9 text-sm text-stone-900 placeholder:text-stone-400 focus:border-amber-600 focus:outline-none"
+                className="w-full rounded-xl border border-stone-200 bg-white py-2.5 pr-3 pl-9 text-base text-stone-900 placeholder:text-stone-400 focus:border-amber-600 focus:outline-none sm:text-sm"
               />
             </div>
 
@@ -780,7 +800,7 @@ export function CustomerTableClient({
                         <MenuImage
                           src={item.imageUrl}
                           alt={item.name}
-                          className="h-22 w-22 rounded-xl"
+                          className="h-20 w-20 rounded-xl sm:h-22 sm:w-22"
                         />
                         {!item.isAvailable ? (
                           <span className="-mt-3 rounded-lg border border-stone-300 bg-stone-100 px-2.5 py-1 text-[10px] font-semibold text-stone-500">
@@ -1390,13 +1410,13 @@ export function CustomerTableClient({
               <p className="text-[11px] font-bold uppercase tracking-wide text-stone-600">
                 Your Details (Optional — Earn Loyalty Points)
               </p>
-              <div className="grid grid-cols-2 gap-2">
+              <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
                 <input
                   type="text"
                   value={customerName}
                   onChange={(e) => setCustomerName(e.target.value)}
                   placeholder="Your Name"
-                  className="rounded-xl border border-stone-200 bg-white px-3 py-2 text-xs focus:border-amber-700 focus:outline-none"
+                  className="rounded-xl border border-stone-200 bg-white px-3 py-2.5 text-base focus:border-amber-700 focus:outline-none sm:py-2 sm:text-xs"
                 />
                 <input
                   type="tel"
@@ -1404,7 +1424,7 @@ export function CustomerTableClient({
                   value={customerPhone}
                   onChange={(e) => setCustomerPhone(e.target.value)}
                   placeholder="10-digit Mobile"
-                  className="rounded-xl border border-stone-200 bg-white px-3 py-2 text-xs focus:border-amber-700 focus:outline-none"
+                  className="rounded-xl border border-stone-200 bg-white px-3 py-2.5 text-base focus:border-amber-700 focus:outline-none sm:py-2 sm:text-xs"
                 />
               </div>
 
