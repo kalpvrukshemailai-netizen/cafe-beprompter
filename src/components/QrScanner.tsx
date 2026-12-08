@@ -60,14 +60,30 @@ export function QrScanner({ tables }: QrScannerProps) {
 
   const handleDecoded = useCallback(
     (raw: string) => {
-      const code = extractTableCode(raw, validCodes);
+      const trimmed = raw.trim();
+      const code = extractTableCode(trimmed, validCodes);
       if (code) {
         setDetected(code);
         stopCamera();
         router.push(`/t/${encodeURIComponent(code)}`);
         return true;
       }
-      setCameraError(`QR scanned ("${raw}"), but it is not a valid table code.`);
+
+      // Open digital menu for cafe QR URLs (including external shortlinks like scan.page)
+      if (
+        /^https?:\/\//i.test(trimmed) ||
+        /\/menu\b/i.test(trimmed) ||
+        /^menu$/i.test(trimmed)
+      ) {
+        setDetected("Menu");
+        stopCamera();
+        router.push("/menu");
+        return true;
+      }
+
+      setCameraError(
+        `QR scanned ("${trimmed}"), but it is not a recognized table or menu QR.`
+      );
       return false;
     },
     [router, stopCamera, validCodes]
@@ -129,7 +145,7 @@ export function QrScanner({ tables }: QrScannerProps) {
             ctx.drawImage(video, 0, 0, w, h);
             const imgData = ctx.getImageData(0, 0, w, h);
             const code = jsQR(imgData.data, w, h, {
-              inversionAttempts: "dontInvert",
+              inversionAttempts: "attemptBoth",
             });
             if (code?.data) {
               if (handleDecoded(code.data)) return;
@@ -157,13 +173,26 @@ export function QrScanner({ tables }: QrScannerProps) {
       img.onload = () => {
         const canvas = canvasRef.current;
         if (!canvas) return;
-        canvas.width = img.width;
-        canvas.height = img.height;
         const ctx = canvas.getContext("2d");
         if (!ctx) return;
-        ctx.drawImage(img, 0, 0);
-        const imgData = ctx.getImageData(0, 0, img.width, img.height);
-        const code = jsQR(imgData.data, img.width, img.height);
+
+        const tryDecode = (w: number, h: number) => {
+          canvas.width = w;
+          canvas.height = h;
+          ctx.drawImage(img, 0, 0, w, h);
+          const imgData = ctx.getImageData(0, 0, w, h);
+          return jsQR(imgData.data, w, h, { inversionAttempts: "attemptBoth" });
+        };
+
+        let code = tryDecode(img.width, img.height);
+        if (!code && Math.max(img.width, img.height) > 900) {
+          const scale = 900 / Math.max(img.width, img.height);
+          code = tryDecode(
+            Math.round(img.width * scale),
+            Math.round(img.height * scale)
+          );
+        }
+
         if (code?.data) {
           handleDecoded(code.data);
         } else {
