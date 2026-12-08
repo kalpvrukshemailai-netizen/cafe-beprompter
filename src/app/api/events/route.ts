@@ -1,0 +1,62 @@
+import { NextRequest } from "next/server";
+import { subscribeRealtime } from "@/lib/events";
+
+export const dynamic = "force-dynamic";
+
+export async function GET(req: NextRequest) {
+  const tableFilter = req.nextUrl.searchParams.get("tableCode")?.toUpperCase();
+  const encoder = new TextEncoder();
+
+  let cleanup: (() => void) | null = null;
+
+  const stream = new ReadableStream({
+    start(controller) {
+      const send = (data: unknown) => {
+        try {
+          controller.enqueue(
+            encoder.encode(`data: ${JSON.stringify(data)}\n\n`)
+          );
+        } catch {
+          // Stream closed
+        }
+      };
+
+      send({ type: "connected", timestamp: new Date().toISOString() });
+
+      const unsubscribe = subscribeRealtime((event) => {
+        if (
+          tableFilter &&
+          event.tableCode &&
+          event.tableCode.toUpperCase() !== tableFilter
+        ) {
+          return;
+        }
+        send(event);
+      });
+
+      const heartbeat = setInterval(() => {
+        try {
+          controller.enqueue(encoder.encode(": ping\n\n"));
+        } catch {
+          clearInterval(heartbeat);
+        }
+      }, 20000);
+
+      cleanup = () => {
+        clearInterval(heartbeat);
+        unsubscribe();
+      };
+    },
+    cancel() {
+      if (cleanup) cleanup();
+    },
+  });
+
+  return new Response(stream, {
+    headers: {
+      "Content-Type": "text/event-stream",
+      "Cache-Control": "no-cache, no-transform",
+      Connection: "keep-alive",
+    },
+  });
+}
