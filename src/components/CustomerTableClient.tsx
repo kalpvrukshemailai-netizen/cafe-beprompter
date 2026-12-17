@@ -115,6 +115,12 @@ export function CustomerTableClient({
   const [checkoutPaymentMethod, setCheckoutPaymentMethod] = useState<
     "upi" | "cash"
   >("upi");
+  const [checkoutSplitEnabled, setCheckoutSplitEnabled] = useState(false);
+  const [checkoutSplitMode, setCheckoutSplitMode] = useState<
+    "equal" | "custom"
+  >("equal");
+  const [checkoutSplitCount, setCheckoutSplitCount] = useState(2);
+  const [checkoutCustomShare, setCheckoutCustomShare] = useState("");
   const [placingOrder, setPlacingOrder] = useState(false);
 
   // Waiter call modal state
@@ -357,6 +363,11 @@ export function CustomerTableClient({
   const cartSvc =
     Math.round(taxableCart * (settings.serviceChargeRate / 100) * 100) / 100;
   const cartGrandTotal = Math.round(taxableCart + cartGst + cartSvc);
+  const checkoutShareAmount = !checkoutSplitEnabled
+    ? cartGrandTotal
+    : checkoutSplitMode === "custom" && Number(checkoutCustomShare) > 0
+      ? Math.min(cartGrandTotal, Math.round(Number(checkoutCustomShare)))
+      : Math.ceil(cartGrandTotal / Math.max(2, checkoutSplitCount));
 
   const handlePlaceOrder = async () => {
     if (cart.length === 0 || placingOrder) return;
@@ -385,25 +396,69 @@ export function CustomerTableClient({
         showToast(data.error || "Could not place order");
         return;
       }
+      const actualOrderTotal = Number(data.order.totalAmount || cartGrandTotal);
+      const shareToPay = !checkoutSplitEnabled
+        ? actualOrderTotal
+        : checkoutSplitMode === "custom" && Number(checkoutCustomShare) > 0
+          ? Math.min(actualOrderTotal, Math.round(Number(checkoutCustomShare)))
+          : Math.ceil(actualOrderTotal / Math.max(2, checkoutSplitCount));
+
+      if (checkoutSplitEnabled) {
+        setSplitMode(checkoutSplitMode === "custom" ? "custom" : "equal");
+        setSplitCount(checkoutSplitCount);
+        if (checkoutSplitMode === "custom") {
+          setCustomSplitAmount(String(shareToPay));
+        }
+      }
+
       setCart([]);
       setCartOpen(false);
       setRedeemPoints(false);
       setCouponCode("");
       await refreshTableState();
       setActiveTab("orders");
-      if (checkoutPaymentMethod === "upi" && data.upiQrDataUrl) {
-        setUpiModal({
-          orderId: data.order.id,
-          orderNumber: data.order.orderNumber,
-          amount: data.order.totalAmount,
-          upiUrl: data.upiUrl,
-          qrDataUrl: data.upiQrDataUrl,
-        });
+
+      if (checkoutPaymentMethod === "upi") {
+        if (checkoutSplitEnabled && shareToPay < actualOrderTotal) {
+          const splitRes = await fetch(`/api/orders/${data.order.id}`, {
+            method: "PATCH",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              paymentAction: "initiate_upi",
+              paymentAmount: shareToPay,
+            }),
+          });
+          const splitData = await splitRes.json();
+          if (splitRes.ok && splitData.upiQrDataUrl) {
+            setUpiModal({
+              orderId: data.order.id,
+              orderNumber: data.order.orderNumber,
+              amount: shareToPay,
+              upiUrl: splitData.upiUrl,
+              qrDataUrl: splitData.upiQrDataUrl,
+            });
+          }
+        } else if (data.upiQrDataUrl) {
+          setUpiModal({
+            orderId: data.order.id,
+            orderNumber: data.order.orderNumber,
+            amount: actualOrderTotal,
+            upiUrl: data.upiUrl,
+            qrDataUrl: data.upiQrDataUrl,
+          });
+        }
       }
+
+      setCheckoutSplitEnabled(false);
+      setCheckoutCustomShare("");
       showToast(
         checkoutPaymentMethod === "cash"
-          ? `Order ${data.order.orderNumber} placed! Pay ₹${data.order.totalAmount} cash at counter.`
-          : `Order ${data.order.orderNumber} placed! Complete UPI payment.`
+          ? `Order ${data.order.orderNumber} placed! ${
+              checkoutSplitEnabled
+                ? `Split bill ready (₹${shareToPay} share) — pay at counter.`
+                : `Pay ₹${actualOrderTotal} cash at counter.`
+            }`
+          : `Order ${data.order.orderNumber} placed! Pay ₹${shareToPay} via UPI.`
       );
     } finally {
       setPlacingOrder(false);
@@ -1648,6 +1703,93 @@ export function CustomerTableClient({
               </div>
             )}
 
+            {/* Split Bill Option in Checkout */}
+            <div className="mt-4 rounded-2xl border border-stone-200 bg-stone-50 p-3.5">
+              <div className="flex items-center justify-between">
+                <span className="inline-flex items-center gap-1.5 text-xs font-bold text-stone-800">
+                  <Users className="h-4 w-4 text-amber-800" />
+                  Split Bill with Friends?
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setCheckoutSplitEnabled((v) => !v)}
+                  className={`rounded-full px-3 py-1 text-[11px] font-bold transition ${
+                    checkoutSplitEnabled
+                      ? "bg-amber-800 text-white"
+                      : "border border-stone-300 bg-white text-stone-700"
+                  }`}
+                >
+                  {checkoutSplitEnabled ? "Split ON" : "Split Bill"}
+                </button>
+              </div>
+
+              {checkoutSplitEnabled && (
+                <div className="mt-3 space-y-2.5 border-t border-stone-200 pt-2.5">
+                  <div className="flex gap-1.5 text-[11px] font-bold">
+                    <button
+                      type="button"
+                      onClick={() => setCheckoutSplitMode("equal")}
+                      className={`flex-1 rounded-lg py-1.5 ${
+                        checkoutSplitMode === "equal"
+                          ? "bg-stone-900 text-white"
+                          : "border border-stone-200 bg-white text-stone-600"
+                      }`}
+                    >
+                      Split Equally
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setCheckoutSplitMode("custom")}
+                      className={`flex-1 rounded-lg py-1.5 ${
+                        checkoutSplitMode === "custom"
+                          ? "bg-stone-900 text-white"
+                          : "border border-stone-200 bg-white text-stone-600"
+                      }`}
+                    >
+                      Custom Share (₹)
+                    </button>
+                  </div>
+
+                  {checkoutSplitMode === "equal" ? (
+                    <div className="flex items-center justify-between">
+                      <span className="text-xs text-stone-600">
+                        Diners:{" "}
+                        <strong className="text-stone-900">
+                          ₹{checkoutShareAmount} each
+                        </strong>
+                      </span>
+                      <div className="flex items-center gap-1">
+                        {[2, 3, 4, 5, 6].map((n) => (
+                          <button
+                            key={n}
+                            type="button"
+                            onClick={() => setCheckoutSplitCount(n)}
+                            className={`h-7 w-7 rounded-lg text-xs font-bold ${
+                              checkoutSplitCount === n
+                                ? "bg-amber-800 text-white"
+                                : "border border-stone-200 bg-white text-stone-700"
+                            }`}
+                          >
+                            {n}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  ) : (
+                    <input
+                      type="number"
+                      min={1}
+                      max={cartGrandTotal}
+                      value={checkoutCustomShare}
+                      onChange={(e) => setCheckoutCustomShare(e.target.value)}
+                      placeholder={`Your share ₹ (total ₹${cartGrandTotal})`}
+                      className="w-full rounded-xl border border-stone-200 bg-white px-3 py-2 text-base focus:border-amber-700 focus:outline-none sm:text-xs"
+                    />
+                  )}
+                </div>
+              )}
+            </div>
+
             {/* Payment Option Selection at Checkout */}
             <div className="mt-4 space-y-2 rounded-2xl border border-stone-200 bg-stone-50 p-3.5">
               <p className="text-[11px] font-bold uppercase tracking-wide text-stone-700">
@@ -1705,6 +1847,12 @@ export function CustomerTableClient({
                 <span>Total Payable</span>
                 <span>₹{cartGrandTotal}</span>
               </div>
+              {checkoutSplitEnabled && (
+                <div className="flex justify-between text-xs font-bold text-amber-900">
+                  <span>Your Split Share</span>
+                  <span>₹{checkoutShareAmount}</span>
+                </div>
+              )}
             </div>
 
             <button
@@ -1720,8 +1868,12 @@ export function CustomerTableClient({
               {placingOrder
                 ? "Sending to Kitchen & Petpooja..."
                 : checkoutPaymentMethod === "upi"
-                  ? `Place Order & Pay Online • ₹${cartGrandTotal}`
-                  : `Place Order (Pay Cash) • ₹${cartGrandTotal}`}
+                  ? checkoutSplitEnabled
+                    ? `Place Order & Pay Share • ₹${checkoutShareAmount}`
+                    : `Place Order & Pay Online • ₹${cartGrandTotal}`
+                  : checkoutSplitEnabled
+                    ? `Place Split Order (Cash) • ₹${checkoutShareAmount} each`
+                    : `Place Order (Pay Cash) • ₹${cartGrandTotal}`}
             </button>
           </div>
         </div>
