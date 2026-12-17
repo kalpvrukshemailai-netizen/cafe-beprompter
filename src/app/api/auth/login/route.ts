@@ -2,8 +2,9 @@ import { NextRequest, NextResponse } from "next/server";
 import {
   createSessionToken,
   SESSION_COOKIE_NAME,
-  verifyAdminCredentials,
+  verifyStaffCredentials,
 } from "@/lib/auth";
+import { logActivity } from "@/lib/db";
 
 export async function POST(req: NextRequest) {
   try {
@@ -11,17 +12,26 @@ export async function POST(req: NextRequest) {
     const email = body.email || "";
     const password = body.password || "";
 
-    if (!verifyAdminCredentials(email, password)) {
+    const user = verifyStaffCredentials(email, password);
+    if (!user) {
       return NextResponse.json(
-        { error: "Invalid admin email or password" },
+        { error: "Invalid staff email or password" },
         { status: 401 }
       );
     }
 
-    const token = createSessionToken(email);
+    const token = createSessionToken(user);
+    logActivity({
+      outletId: user.outletId,
+      actorName: user.name,
+      actorRole: user.role,
+      action: "STAFF_LOGIN",
+      details: `${user.name} (${user.role}) signed into RMS portal`,
+    });
+
     const res = NextResponse.json({
       ok: true,
-      user: { email: email.trim().toLowerCase(), role: "admin" },
+      user,
     });
 
     res.cookies.set(SESSION_COOKIE_NAME, token, {

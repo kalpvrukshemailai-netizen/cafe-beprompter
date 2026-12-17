@@ -1,18 +1,21 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getAdminSession } from "@/lib/auth";
 import {
+  createCategory,
   createMenuItem,
   getCategories,
   getMenuItems,
   getSettings,
 } from "@/lib/db";
 import { publishRealtime } from "@/lib/events";
+import type { KitchenStation } from "@/lib/types";
 
 export const dynamic = "force-dynamic";
 
-export async function GET() {
+export async function GET(req: NextRequest) {
+  const outletId = req.nextUrl.searchParams.get("outletId") || undefined;
   const categories = getCategories();
-  const items = getMenuItems();
+  const items = getMenuItems(outletId);
   const settings = getSettings();
   return NextResponse.json({ categories, items, settings });
 }
@@ -22,20 +25,38 @@ export async function POST(req: NextRequest) {
     const session = await getAdminSession();
     if (!session) {
       return NextResponse.json(
-        { error: "Admin login required" },
+        { error: "Staff login required" },
         { status: 401 }
       );
     }
+
     const body = (await req.json()) as {
-      categoryId: number;
+      type?: "category" | "item";
+      categoryId?: number;
       petpoojaItemId?: string;
       name: string;
       description?: string;
-      price: number;
+      price?: number;
+      station?: KitchenStation;
       imageUrl?: string;
       isVeg?: boolean;
       prepTimeMins?: number;
     };
+
+    if (body.type === "category") {
+      if (!body.name) {
+        return NextResponse.json(
+          { error: "Category name required" },
+          { status: 400 }
+        );
+      }
+      const category = createCategory({
+        name: body.name,
+        station: body.station || "hot_kitchen",
+      });
+      publishRealtime("menu_updated", undefined, { categoryId: category.id });
+      return NextResponse.json({ category }, { status: 201 });
+    }
 
     if (!body.name || !body.categoryId || typeof body.price !== "number") {
       return NextResponse.json(
@@ -50,6 +71,7 @@ export async function POST(req: NextRequest) {
       name: body.name.trim(),
       description: (body.description || "").trim(),
       price: Number(body.price),
+      station: body.station,
       imageUrl: body.imageUrl,
       isVeg: body.isVeg ?? true,
       prepTimeMins: body.prepTimeMins,

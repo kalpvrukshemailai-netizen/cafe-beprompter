@@ -10,12 +10,13 @@ export async function GET(req: NextRequest) {
   const session = await getAdminSession();
   if (!session) {
     return NextResponse.json(
-      { error: "Admin login required" },
+      { error: "Staff login required" },
       { status: 401 }
     );
   }
   const activeOnly = req.nextUrl.searchParams.get("activeOnly") === "1";
-  const calls = getWaiterCalls(activeOnly);
+  const outletId = req.nextUrl.searchParams.get("outletId") || undefined;
+  const calls = getWaiterCalls(activeOnly, outletId);
   return NextResponse.json({ waiterCalls: calls });
 }
 

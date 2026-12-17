@@ -7,7 +7,11 @@ export type RealtimeEventType =
   | "table_updated"
   | "payment_updated"
   | "petpooja_synced"
-  | "settings_updated";
+  | "settings_updated"
+  | "reservation_updated"
+  | "waitlist_updated"
+  | "inventory_updated"
+  | "staff_updated";
 
 export interface RealtimeEvent {
   type: RealtimeEventType;

@@ -111,6 +111,7 @@ export function CustomerTableClient({
     null
   );
   const [redeemPoints, setRedeemPoints] = useState(false);
+  const [couponCode, setCouponCode] = useState("");
   const [checkoutPaymentMethod, setCheckoutPaymentMethod] = useState<
     "upi" | "cash"
   >("upi");
@@ -121,8 +122,15 @@ export function CustomerTableClient({
   const [waiterNote, setWaiterNote] = useState("");
   const [sendingWaiter, setSendingWaiter] = useState(false);
 
-  // Billing & UPI state
+  // Billing, Split Bills & UPI state
+  const [splitMode, setSplitMode] = useState<"equal" | "items" | "custom">(
+    "equal"
+  );
   const [splitCount, setSplitCount] = useState(1);
+  const [selectedSplitItemIds, setSelectedSplitItemIds] = useState<number[]>(
+    []
+  );
+  const [customSplitAmount, setCustomSplitAmount] = useState("");
   const [upiModal, setUpiModal] = useState<{
     orderId: number;
     orderNumber: string;
@@ -362,6 +370,7 @@ export function CustomerTableClient({
           customerName: customerName.trim() || "Guest",
           customerPhone: customerPhone.trim(),
           redeemPoints: redeemablePts,
+          couponCode: couponCode.trim() || undefined,
           paymentMethod: checkoutPaymentMethod,
           items: cart.map((l) => ({
             menuItemId: l.menuItem.id,
@@ -379,6 +388,7 @@ export function CustomerTableClient({
       setCart([]);
       setCartOpen(false);
       setRedeemPoints(false);
+      setCouponCode("");
       await refreshTableState();
       setActiveTab("orders");
       if (checkoutPaymentMethod === "upi" && data.upiQrDataUrl) {
@@ -423,28 +433,75 @@ export function CustomerTableClient({
     }
   };
 
-  const unpaidOrders = orders.filter((o) => o.paymentStatus !== "paid");
-  const unpaidTotal = unpaidOrders.reduce((s, o) => s + o.totalAmount, 0);
+  const unpaidOrders = orders.filter(
+    (o) => o.paymentStatus !== "paid" && o.paymentStatus !== "refunded"
+  );
+  const unpaidTotal = unpaidOrders.reduce(
+    (s, o) => s + Math.max(0, o.totalAmount - o.paidAmount),
+    0
+  );
   const unpaidSubtotal = unpaidOrders.reduce((s, o) => s + o.subtotal, 0);
   const unpaidCgst = unpaidOrders.reduce((s, o) => s + o.cgstAmount, 0);
   const unpaidSgst = unpaidOrders.reduce((s, o) => s + o.sgstAmount, 0);
   const unpaidSvc = unpaidOrders.reduce((s, o) => s + o.serviceChargeAmount, 0);
   const unpaidDiscount = unpaidOrders.reduce((s, o) => s + o.discountAmount, 0);
 
-  const handlePayUpiForOrder = async (order: OrderRecord) => {
+  const unpaidItemsList = unpaidOrders.flatMap((o) => o.items);
+  const itemSplitRaw = unpaidItemsList
+    .filter((i) => selectedSplitItemIds.includes(i.id))
+    .reduce((s, i) => s + i.lineTotal, 0);
+  const itemSplitWithTax = Math.round(
+    itemSplitRaw * (1 + (settings.gstRate + settings.serviceChargeRate) / 100)
+  );
+  const activePayableShare =
+    splitMode === "equal" && splitCount > 1
+      ? Math.ceil(unpaidTotal / splitCount)
+      : splitMode === "items" && itemSplitWithTax > 0
+        ? Math.min(unpaidTotal, itemSplitWithTax)
+        : splitMode === "custom" && Number(customSplitAmount) > 0
+          ? Math.min(unpaidTotal, Math.round(Number(customSplitAmount)))
+          : unpaidTotal;
+
+  const handleReorder = (order: OrderRecord) => {
+    for (const line of order.items) {
+      const menuItem = items.find((m) => m.id === line.menuItemId);
+      if (menuItem && menuItem.isAvailable) {
+        for (let i = 0; i < line.quantity; i++) {
+          addToCartDirect(
+            menuItem,
+            line.selectedCustomizations,
+            line.specialInstructions
+          );
+        }
+      }
+    }
+    setActiveTab("menu");
+    setCartOpen(true);
+  };
+
+  const handlePayUpiForOrder = async (
+    order: OrderRecord,
+    overrideAmount?: number
+  ) => {
     setPayingBusy(true);
     try {
       const res = await fetch(`/api/orders/${order.id}`, {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ paymentAction: "initiate_upi" }),
+        body: JSON.stringify({
+          paymentAction: "initiate_upi",
+          paymentAmount: overrideAmount,
+        }),
       });
       const data = await res.json();
       if (res.ok && data.upiQrDataUrl) {
         setUpiModal({
           orderId: order.id,
           orderNumber: order.orderNumber,
-          amount: order.totalAmount,
+          amount:
+            overrideAmount && overrideAmount > 0
+              ? overrideAmount
+              : Math.max(1, order.totalAmount - order.paidAmount),
           upiUrl: data.upiUrl,
           qrDataUrl: data.upiQrDataUrl,
         });
@@ -459,17 +516,34 @@ export function CustomerTableClient({
     if (!upiModal) return;
     setPayingBusy(true);
     try {
+      const targetOrder = orders.find((o) => o.id === upiModal.orderId);
+      const isPartial =
+        targetOrder &&
+        upiModal.amount < targetOrder.totalAmount - targetOrder.paidAmount;
       const res = await fetch(`/api/orders/${upiModal.orderId}`, {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          paymentAction: "mark_paid",
-          paymentMethod: "upi",
-        }),
+        body: JSON.stringify(
+          isPartial
+            ? {
+                paymentAction: "record_payment",
+                paymentMethod: "upi",
+                paymentAmount: upiModal.amount,
+                paymentNote: "Split share UPI payment",
+              }
+            : {
+                paymentAction: "mark_paid",
+                paymentMethod: "upi",
+              }
+        ),
       });
       if (res.ok) {
-        showToast(`UPI payment confirmed for ${upiModal.orderNumber}!`);
+        showToast(
+          `UPI payment ₹${upiModal.amount} confirmed for ${upiModal.orderNumber}!`
+        );
         setUpiModal(null);
+        setSelectedSplitItemIds([]);
+        setCustomSplitAmount("");
         await refreshTableState();
       }
     } finally {
@@ -928,49 +1002,132 @@ export function CustomerTableClient({
                         </div>
                       </div>
 
-                      {/* Split Bill Between Friends */}
+                      {/* Split Bill Modes: Equal, Item-wise, or Custom Amount */}
                       <div className="mt-3 rounded-xl bg-stone-50 p-3">
-                        <div className="flex items-center justify-between">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
                           <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-stone-700">
                             <Users className="h-3.5 w-3.5 text-amber-700" />
-                            Split Bill Equally
+                            Split Bill Options
                           </span>
-                          <div className="flex items-center gap-1">
-                            {[1, 2, 3, 4, 5].map((n) => (
+                          <div className="flex gap-1 text-[10px] font-bold">
+                            {(
+                              [
+                                { id: "equal", label: "Equal" },
+                                { id: "items", label: "By Items" },
+                                { id: "custom", label: "Custom ₹" },
+                              ] as const
+                            ).map((m) => (
                               <button
-                                key={n}
-                                onClick={() => setSplitCount(n)}
-                                className={`h-6 w-6 rounded-lg text-xs font-bold transition ${
-                                  splitCount === n
+                                key={m.id}
+                                type="button"
+                                onClick={() => setSplitMode(m.id)}
+                                className={`rounded-lg px-2 py-1 ${
+                                  splitMode === m.id
                                     ? "bg-stone-900 text-white"
                                     : "bg-white text-stone-600 border border-stone-200"
                                 }`}
                               >
-                                {n}
+                                {m.label}
                               </button>
                             ))}
                           </div>
                         </div>
-                        {splitCount > 1 && (
-                          <p className="mt-1.5 text-xs text-stone-600">
-                            Each person pays{" "}
-                            <strong className="text-stone-900">
-                              ₹{Math.ceil(unpaidTotal / splitCount)}
-                            </strong>{" "}
-                            ({splitCount} diners)
-                          </p>
+
+                        {splitMode === "equal" && (
+                          <div className="mt-2.5 flex items-center justify-between">
+                            <span className="text-[11px] text-stone-600">
+                              {splitCount > 1
+                                ? `Each pays ₹${Math.ceil(unpaidTotal / splitCount)}`
+                                : "Select guests to split equally"}
+                            </span>
+                            <div className="flex items-center gap-1">
+                              {[1, 2, 3, 4, 5].map((n) => (
+                                <button
+                                  key={n}
+                                  type="button"
+                                  onClick={() => setSplitCount(n)}
+                                  className={`h-6 w-6 rounded-lg text-xs font-bold transition ${
+                                    splitCount === n
+                                      ? "bg-amber-800 text-white"
+                                      : "bg-white text-stone-600 border border-stone-200"
+                                  }`}
+                                >
+                                  {n}
+                                </button>
+                              ))}
+                            </div>
+                          </div>
+                        )}
+
+                        {splitMode === "items" && (
+                          <div className="mt-2.5 space-y-1.5">
+                            {unpaidItemsList.map((line) => {
+                              const checked = selectedSplitItemIds.includes(
+                                line.id
+                              );
+                              return (
+                                <label
+                                  key={line.id}
+                                  className="flex cursor-pointer items-center justify-between rounded-lg bg-white px-2.5 py-1.5 text-[11px] border border-stone-200"
+                                >
+                                  <span className="flex items-center gap-2">
+                                    <input
+                                      type="checkbox"
+                                      checked={checked}
+                                      onChange={() =>
+                                        setSelectedSplitItemIds((prev) =>
+                                          checked
+                                            ? prev.filter((x) => x !== line.id)
+                                            : [...prev, line.id]
+                                        )
+                                      }
+                                      className="accent-amber-800"
+                                    />
+                                    {line.quantity}× {line.itemName}
+                                  </span>
+                                  <span className="font-semibold">
+                                    ₹{line.lineTotal}
+                                  </span>
+                                </label>
+                              );
+                            })}
+                            <p className="text-[11px] font-semibold text-stone-700">
+                              Selected share (incl. taxes): ₹{itemSplitWithTax}
+                            </p>
+                          </div>
+                        )}
+
+                        {splitMode === "custom" && (
+                          <div className="mt-2.5 flex items-center gap-2">
+                            <input
+                              type="number"
+                              min={1}
+                              max={unpaidTotal}
+                              value={customSplitAmount}
+                              onChange={(e) =>
+                                setCustomSplitAmount(e.target.value)
+                              }
+                              placeholder={`Enter amount (max ₹${unpaidTotal})`}
+                              className="w-full rounded-lg border border-stone-200 bg-white px-2.5 py-1.5 text-xs"
+                            />
+                          </div>
                         )}
                       </div>
 
                       {/* Payment Action Buttons */}
                       <div className="mt-3 grid grid-cols-2 gap-2">
                         <button
-                          onClick={() => handlePayUpiForOrder(unpaidOrders[0])}
+                          onClick={() =>
+                            handlePayUpiForOrder(
+                              unpaidOrders[0],
+                              activePayableShare
+                            )
+                          }
                           disabled={payingBusy}
                           className="inline-flex items-center justify-center gap-1.5 rounded-xl bg-emerald-700 px-3 py-2.5 text-xs font-bold text-white shadow-xs transition hover:bg-emerald-800 disabled:opacity-50"
                         >
                           <QrCode className="h-4 w-4" />
-                          Pay via UPI
+                          Pay ₹{activePayableShare} UPI
                         </button>
                         <button
                           onClick={handlePayCashAll}
@@ -1090,20 +1247,28 @@ export function CustomerTableClient({
                         ))}
                       </ul>
 
-                      {order.paymentStatus !== "paid" && (
-                        <div className="mt-3 flex items-center justify-between border-t border-stone-100 pt-2.5">
-                          <span className="text-xs font-bold text-stone-900">
-                            Total: ₹{order.totalAmount}
-                          </span>
+                      <div className="mt-3 flex items-center justify-between border-t border-stone-100 pt-2.5">
+                        <button
+                          type="button"
+                          onClick={() => handleReorder(order)}
+                          className="rounded-lg border border-stone-200 bg-stone-50 px-2.5 py-1 text-[11px] font-semibold text-stone-700 hover:bg-stone-100"
+                        >
+                          Reorder Items
+                        </button>
+                        {order.paymentStatus !== "paid" ? (
                           <button
                             onClick={() => handlePayUpiForOrder(order)}
                             className="inline-flex items-center gap-1 rounded-lg bg-stone-900 px-2.5 py-1 text-[11px] font-semibold text-white"
                           >
                             <CreditCard className="h-3 w-3" />
-                            Pay ₹{order.totalAmount}
+                            Pay ₹{Math.max(0, order.totalAmount - order.paidAmount)}
                           </button>
-                        </div>
-                      )}
+                        ) : (
+                          <span className="text-[11px] font-semibold text-emerald-700">
+                            Digital Receipt Issued
+                          </span>
+                        )}
+                      </div>
                     </div>
                   );
                 })}
@@ -1449,6 +1614,14 @@ export function CustomerTableClient({
                   />
                 </label>
               )}
+
+              <input
+                type="text"
+                value={couponCode}
+                onChange={(e) => setCouponCode(e.target.value.toUpperCase())}
+                placeholder="Promo / Coupon code (e.g. WELCOME10)"
+                className="w-full rounded-xl border border-stone-200 bg-white px-3 py-2 text-base uppercase focus:border-amber-700 focus:outline-none sm:text-xs"
+              />
             </div>
 
             {allowTableSelect && allTables && allTables.length > 0 && (

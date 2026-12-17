@@ -1,10 +1,34 @@
 export type OrderStatus = "new" | "preparing" | "ready" | "served" | "cancelled";
 
-export type PaymentStatus = "unpaid" | "pending_cash" | "upi_pending" | "paid";
+export type OrderType = "dine_in" | "takeaway" | "delivery";
 
-export type PaymentMethod = "upi" | "cash" | null;
+export type DispatchStatus =
+  | "pending"
+  | "packed"
+  | "out_for_delivery"
+  | "delivered";
+
+export type PaymentStatus =
+  | "unpaid"
+  | "pending_cash"
+  | "upi_pending"
+  | "partial"
+  | "paid"
+  | "refunded";
+
+export type PaymentMethod = "upi" | "cash" | "card" | "mixed" | null;
 
 export type PetpoojaSyncStatus = "pending" | "synced" | "failed" | "manual";
+
+export type KitchenStation = "coffee_bar" | "hot_kitchen" | "bakery_cold";
+
+export type StaffRole =
+  | "owner"
+  | "manager"
+  | "cashier"
+  | "waiter"
+  | "kitchen"
+  | "reception";
 
 export type WaiterRequestType =
   | "waiter"
@@ -14,6 +38,17 @@ export type WaiterRequestType =
   | "assistance";
 
 export type WaiterCallStatus = "open" | "acknowledged" | "resolved";
+
+export interface Outlet {
+  id: string;
+  code: string;
+  name: string;
+  city: string;
+  address: string;
+  phone: string;
+  gstin: string;
+  isActive: boolean;
+}
 
 export interface CustomizationOption {
   id: string;
@@ -51,19 +86,33 @@ export interface CafeSettings {
   petpoojaLastSyncAt: string | null;
 }
 
+export type TableStatus =
+  | "available"
+  | "occupied"
+  | "reserved"
+  | "cleaning"
+  | "bill_requested";
+
 export interface TableInfo {
   id: number;
+  outletId: string;
   code: string;
   name: string;
   zone: string;
   seats: number;
-  status: "available" | "occupied" | "bill_requested";
+  status: TableStatus;
+  seatedAt: string | null;
+  guestName: string | null;
+  partySize: number | null;
+  assignedWaiter: string | null;
+  mergedWithCode: string | null;
 }
 
 export interface MenuCategory {
   id: number;
   slug: string;
   name: string;
+  station: KitchenStation;
   sortOrder: number;
 }
 
@@ -71,10 +120,12 @@ export interface MenuItem {
   id: number;
   categoryId: number;
   categoryName: string;
+  station: KitchenStation;
   petpoojaItemId: string;
   name: string;
   description: string;
   price: number;
+  outletPrices?: Record<string, number>;
   imageUrl: string;
   isVeg: boolean;
   isAvailable: boolean;
@@ -88,6 +139,7 @@ export interface OrderItemRecord {
   orderId: number;
   menuItemId: number;
   itemName: string;
+  station: KitchenStation;
   unitPrice: number;
   quantity: number;
   selectedCustomizations: SelectedCustomization[];
@@ -95,9 +147,23 @@ export interface OrderItemRecord {
   lineTotal: number;
 }
 
+export interface PaymentEntry {
+  id: string;
+  method: "upi" | "cash" | "card";
+  amount: number;
+  status: "success" | "pending" | "failed" | "refunded";
+  note: string;
+  createdAt: string;
+}
+
 export interface OrderRecord {
   id: number;
+  outletId: string;
   orderNumber: string;
+  orderType: OrderType;
+  dispatchStatus: DispatchStatus | null;
+  deliveryAddress: string;
+  deliveryChannel: "direct" | "zomato" | "swiggy";
   tableCode: string;
   tableName: string;
   customerName: string;
@@ -105,11 +171,18 @@ export interface OrderRecord {
   status: OrderStatus;
   paymentStatus: PaymentStatus;
   paymentMethod: PaymentMethod;
+  paidAmount: number;
+  refundedAmount: number;
+  refundReason: string | null;
+  paymentEntries: PaymentEntry[];
   subtotal: number;
   cgstAmount: number;
   sgstAmount: number;
   serviceChargeAmount: number;
   discountAmount: number;
+  discountReason: string | null;
+  couponCode: string | null;
+  cancelReason: string | null;
   totalAmount: number;
   loyaltyPointsEarned: number;
   loyaltyPointsRedeemed: number;
@@ -124,6 +197,7 @@ export interface OrderRecord {
 
 export interface WaiterCallRecord {
   id: number;
+  outletId: string;
   tableCode: string;
   tableName: string;
   requestType: WaiterRequestType;
@@ -133,8 +207,117 @@ export interface WaiterCallRecord {
   resolvedAt: string | null;
 }
 
+export interface ReservationRecord {
+  id: number;
+  outletId: string;
+  guestName: string;
+  phone: string;
+  partySize: number;
+  date: string;
+  time: string;
+  tableCode: string | null;
+  notes: string;
+  status: "pending" | "confirmed" | "seated" | "cancelled" | "no_show";
+  reminderSent: boolean;
+  createdAt: string;
+}
+
+export interface WaitlistEntry {
+  id: number;
+  outletId: string;
+  guestName: string;
+  phone: string;
+  partySize: number;
+  estimatedWaitMins: number;
+  status: "waiting" | "notified" | "seated" | "skipped" | "no_show";
+  tableCode: string | null;
+  createdAt: string;
+}
+
+export interface InventoryItem {
+  id: number;
+  outletId: string;
+  name: string;
+  sku: string;
+  unit: string;
+  quantity: number;
+  minThreshold: number;
+  costPerUnit: number;
+  supplierName: string;
+  lastRestockedAt: string;
+}
+
+export interface RecipeIngredient {
+  inventoryId: number;
+  inventoryName: string;
+  unit: string;
+  qtyPerServing: number;
+}
+
+export interface RecipeMapping {
+  menuItemId: number;
+  menuItemName: string;
+  ingredients: RecipeIngredient[];
+}
+
+export interface StockMovement {
+  id: number;
+  outletId: string;
+  inventoryId: number;
+  itemName: string;
+  type: "purchase" | "usage" | "wastage" | "adjustment";
+  delta: number;
+  reason: string;
+  staffName: string;
+  createdAt: string;
+}
+
+export interface CouponRecord {
+  id: number;
+  code: string;
+  description: string;
+  discountType: "percent" | "flat";
+  discountValue: number;
+  minOrderAmount: number;
+  isActive: boolean;
+  usageCount: number;
+}
+
+export interface PromoCampaignLog {
+  id: number;
+  title: string;
+  message: string;
+  channel: "whatsapp" | "sms";
+  recipientCount: number;
+  sentAt: string;
+}
+
+export interface StaffAccount {
+  id: number;
+  outletId: string;
+  name: string;
+  email: string;
+  password: string;
+  role: StaffRole;
+  assignedSection: string;
+  isClockedIn: boolean;
+  lastClockInAt: string | null;
+  totalShifts: number;
+}
+
+export interface ActivityLog {
+  id: number;
+  outletId: string;
+  actorName: string;
+  actorRole: StaffRole | "system" | "guest";
+  action: string;
+  details: string;
+  createdAt: string;
+}
+
 export interface FeedbackRecord {
   id: number;
+  outletId: string;
   orderId: number | null;
   tableCode: string;
   customerName: string;
@@ -150,6 +333,7 @@ export interface CustomerProfile {
   loyaltyPoints: number;
   totalVisits: number;
   totalSpent: number;
+  optedInPromo: boolean;
   lastVisitAt: string;
 }
 
@@ -164,6 +348,15 @@ export interface PetpoojaSyncLog {
   createdAt: string;
 }
 
+export interface OutletComparisonRow {
+  outletId: string;
+  outletName: string;
+  revenue: number;
+  orders: number;
+  avgOrderValue: number;
+  activeTables: number;
+}
+
 export interface AnalyticsSummary {
   todayRevenue: number;
   todayOrders: number;
@@ -173,7 +366,15 @@ export interface AnalyticsSummary {
   petpoojaSyncedOrders: number;
   petpoojaPendingOrFailed: number;
   avgRating: number;
+  totalDiscounts: number;
+  totalRefunds: number;
+  lowStockCount: number;
+  wastageEventsCount: number;
+  dineInOrders: number;
+  takeawayOrders: number;
+  deliveryOrders: number;
   peakHours: { hourLabel: string; orders: number; revenue: number }[];
   topItems: { name: string; quantity: number; revenue: number }[];
   paymentBreakdown: { method: string; count: number; amount: number }[];
+  outletComparison: OutletComparisonRow[];
 }

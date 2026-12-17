@@ -1,13 +1,20 @@
 import { NextRequest, NextResponse } from "next/server";
 import QRCode from "qrcode";
 import { getAdminSession } from "@/lib/auth";
-import { createTable, getTables } from "@/lib/db";
+import {
+  combineTables,
+  createTable,
+  getTables,
+  logActivity,
+  moveTableOrders,
+} from "@/lib/db";
 import { publishRealtime } from "@/lib/events";
 
 export const dynamic = "force-dynamic";
 
 export async function GET(req: NextRequest) {
-  const tables = getTables();
+  const outletId = req.nextUrl.searchParams.get("outletId") || undefined;
+  const tables = getTables(outletId);
   const includeQr = req.nextUrl.searchParams.get("includeQr") === "1";
   const origin =
     req.nextUrl.searchParams.get("origin") ||
@@ -41,16 +48,51 @@ export async function POST(req: NextRequest) {
     const session = await getAdminSession();
     if (!session) {
       return NextResponse.json(
-        { error: "Admin login required" },
+        { error: "Staff login required" },
         { status: 401 }
       );
     }
+
     const body = (await req.json()) as {
-      code: string;
-      name: string;
+      action?: "create" | "move" | "combine";
+      outletId?: string;
+      code?: string;
+      name?: string;
       zone?: string;
       seats?: number;
+      fromCode?: string;
+      toCode?: string;
+      primaryCode?: string;
+      secondaryCode?: string;
     };
+
+    if (body.action === "move" && body.fromCode && body.toCode) {
+      const target = moveTableOrders(body.fromCode, body.toCode);
+      logActivity({
+        outletId: target.outletId,
+        actorName: session.name,
+        actorRole: session.role,
+        action: "TABLE_MOVED",
+        details: `Moved party/orders from ${body.fromCode} -> ${body.toCode}`,
+      });
+      publishRealtime("table_updated", target.code, { status: target.status });
+      publishRealtime("order_updated", target.code, {});
+      return NextResponse.json({ table: target });
+    }
+
+    if (body.action === "combine" && body.primaryCode && body.secondaryCode) {
+      const primary = combineTables(body.primaryCode, body.secondaryCode);
+      logActivity({
+        outletId: primary.outletId,
+        actorName: session.name,
+        actorRole: session.role,
+        action: "TABLES_COMBINED",
+        details: `Combined ${body.primaryCode} + ${body.secondaryCode}`,
+      });
+      publishRealtime("table_updated", primary.code, { status: primary.status });
+      return NextResponse.json({ table: primary });
+    }
+
     if (!body.code || !body.name) {
       return NextResponse.json(
         { error: "code and name are required" },
@@ -58,6 +100,7 @@ export async function POST(req: NextRequest) {
       );
     }
     const table = createTable({
+      outletId: body.outletId || session.outletId || "OUT-01",
       code: body.code.trim().toUpperCase(),
       name: body.name.trim(),
       zone: (body.zone || "Main Floor").trim(),
@@ -67,7 +110,7 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ table }, { status: 201 });
   } catch (err) {
     return NextResponse.json(
-      { error: err instanceof Error ? err.message : "Failed to create table" },
+      { error: err instanceof Error ? err.message : "Table operation failed" },
       { status: 400 }
     );
   }

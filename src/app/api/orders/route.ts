@@ -1,37 +1,48 @@
 import { NextRequest, NextResponse } from "next/server";
 import QRCode from "qrcode";
 import { getAdminSession } from "@/lib/auth";
-import { createOrder, getOrders, getSettings } from "@/lib/db";
+import { createOrder, getOrders, getSettings, logActivity } from "@/lib/db";
 import { publishRealtime } from "@/lib/events";
 import { pushOrderToPetpooja } from "@/lib/petpooja";
-import type { SelectedCustomization } from "@/lib/types";
+import type { OrderType, SelectedCustomization } from "@/lib/types";
 
 export const dynamic = "force-dynamic";
 
 export async function GET(req: NextRequest) {
   const tableCode = req.nextUrl.searchParams.get("tableCode") || undefined;
+  const outletId = req.nextUrl.searchParams.get("outletId") || undefined;
+  const orderType = (req.nextUrl.searchParams.get("orderType") || undefined) as
+    | OrderType
+    | undefined;
   if (!tableCode) {
     const session = await getAdminSession();
     if (!session) {
       return NextResponse.json(
-        { error: "Admin login required" },
+        { error: "Staff login required" },
         { status: 401 }
       );
     }
   }
   const activeOnly = req.nextUrl.searchParams.get("activeOnly") === "1";
-  const orders = getOrders({ tableCode, activeOnly });
+  const orders = getOrders({ outletId, tableCode, activeOnly, orderType });
   return NextResponse.json({ orders });
 }
 
 export async function POST(req: NextRequest) {
   try {
     const body = (await req.json()) as {
-      tableCode: string;
+      outletId?: string;
+      tableCode?: string;
+      orderType?: OrderType;
+      deliveryAddress?: string;
+      deliveryChannel?: "direct" | "zomato" | "swiggy";
       customerName?: string;
       customerPhone?: string;
       redeemPoints?: number;
-      paymentMethod?: "upi" | "cash";
+      couponCode?: string;
+      manualDiscount?: number;
+      discountReason?: string;
+      paymentMethod?: "upi" | "cash" | "card";
       items: {
         menuItemId: number;
         quantity: number;
@@ -40,18 +51,40 @@ export async function POST(req: NextRequest) {
       }[];
     };
 
-    if (!body.tableCode || !Array.isArray(body.items) || body.items.length === 0) {
+    const orderType = body.orderType || "dine_in";
+    if (
+      (orderType === "dine_in" && !body.tableCode) ||
+      !Array.isArray(body.items) ||
+      body.items.length === 0
+    ) {
       return NextResponse.json(
-        { error: "tableCode and non-empty items array are required" },
+        { error: "Valid tableCode (for dine-in) and items are required" },
         { status: 400 }
       );
     }
 
+    const session = await getAdminSession();
+    if ((body.manualDiscount && body.manualDiscount > 0) && !session) {
+      return NextResponse.json(
+        { error: "Staff login required to apply manual discounts" },
+        { status: 401 }
+      );
+    }
+
     const created = createOrder(body);
+    logActivity({
+      outletId: created.outletId,
+      actorName: session?.name || created.customerName,
+      actorRole: session?.role || "guest",
+      action: "ORDER_CREATED",
+      details: `${created.orderNumber} (${created.orderType}) for ${created.tableName} • ₹${created.totalAmount}`,
+    });
+
     publishRealtime("order_created", created.tableCode, {
       orderId: created.id,
       orderNumber: created.orderNumber,
     });
+    publishRealtime("inventory_updated", undefined, { orderId: created.id });
 
     const syncedOrder = await pushOrderToPetpooja(created);
 

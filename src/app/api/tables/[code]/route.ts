@@ -5,10 +5,11 @@ import {
   getSettings,
   getTableByCode,
   getWaiterCalls,
+  logActivity,
   updateTableStatus,
 } from "@/lib/db";
 import { publishRealtime } from "@/lib/events";
-import type { TableInfo } from "@/lib/types";
+import type { TableStatus } from "@/lib/types";
 
 export const dynamic = "force-dynamic";
 
@@ -38,19 +39,37 @@ export async function PATCH(
   const session = await getAdminSession();
   if (!session) {
     return NextResponse.json(
-      { error: "Admin login required" },
+      { error: "Staff login required" },
       { status: 401 }
     );
   }
   const { code } = await context.params;
-  const body = (await req.json()) as { status?: TableInfo["status"] };
+  const body = (await req.json()) as {
+    status?: TableStatus;
+    guestName?: string | null;
+    partySize?: number | null;
+    assignedWaiter?: string | null;
+  };
   if (!body.status) {
     return NextResponse.json({ error: "status is required" }, { status: 400 });
   }
-  const table = updateTableStatus(code, body.status);
+  const table = updateTableStatus(code, body.status, {
+    guestName: body.guestName,
+    partySize: body.partySize,
+    assignedWaiter: body.assignedWaiter,
+  });
   if (!table) {
     return NextResponse.json({ error: "Table not found" }, { status: 404 });
   }
+  logActivity({
+    outletId: table.outletId,
+    actorName: session.name,
+    actorRole: session.role,
+    action: "TABLE_STATUS_CHANGED",
+    details: `${table.code} marked ${body.status}${
+      body.guestName ? ` (${body.guestName})` : ""
+    }`,
+  });
   publishRealtime("table_updated", table.code, { status: table.status });
   return NextResponse.json({ table });
 }

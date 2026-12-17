@@ -1,18 +1,29 @@
 import crypto from "node:crypto";
 import { cookies } from "next/headers";
+import { authenticateStaff } from "./db";
+import type { StaffRole } from "./types";
 
 export const SESSION_COOKIE_NAME = "beprompter_admin_session";
 
-const DEFAULT_ADMIN_EMAIL = process.env.ADMIN_EMAIL || "admin@beprompter.in";
-const DEFAULT_ADMIN_PASSWORD = process.env.ADMIN_PASSWORD || "admin123";
 const AUTH_SECRET =
   process.env.AUTH_SECRET || "beprompter-cafe-dev-secret-change-in-prod";
 
-export interface AdminSession {
+export interface StaffSession {
   email: string;
-  role: "admin";
+  name: string;
+  role: StaffRole;
+  outletId: string;
   exp: number;
 }
+
+const VALID_ROLES: StaffRole[] = [
+  "owner",
+  "manager",
+  "cashier",
+  "waiter",
+  "kitchen",
+  "reception",
+];
 
 function sign(payloadBase64: string): string {
   return crypto
@@ -21,19 +32,32 @@ function sign(payloadBase64: string): string {
     .digest("base64url");
 }
 
-export function verifyAdminCredentials(email: string, password: string): boolean {
-  const normalizedEmail = email.trim().toLowerCase();
-  const expectedEmail = DEFAULT_ADMIN_EMAIL.trim().toLowerCase();
-  return (
-    normalizedEmail === expectedEmail && password === DEFAULT_ADMIN_PASSWORD
-  );
+export function verifyStaffCredentials(
+  email: string,
+  password: string
+): { email: string; name: string; role: StaffRole; outletId: string } | null {
+  const staff = authenticateStaff(email, password);
+  if (!staff) return null;
+  return {
+    email: staff.email,
+    name: staff.name,
+    role: staff.role,
+    outletId: staff.outletId,
+  };
 }
 
-export function createSessionToken(email: string): string {
-  const session: AdminSession = {
-    email: email.trim().toLowerCase(),
-    role: "admin",
-    exp: Date.now() + 1000 * 60 * 60 * 24 * 7, // 7 days
+export function createSessionToken(user: {
+  email: string;
+  name: string;
+  role: StaffRole;
+  outletId: string;
+}): string {
+  const session: StaffSession = {
+    email: user.email.trim().toLowerCase(),
+    name: user.name,
+    role: user.role,
+    outletId: user.outletId,
+    exp: Date.now() + 1000 * 60 * 60 * 24 * 7,
   };
   const payloadBase64 = Buffer.from(JSON.stringify(session)).toString(
     "base64url"
@@ -42,7 +66,7 @@ export function createSessionToken(email: string): string {
   return `${payloadBase64}.${sig}`;
 }
 
-export function parseSessionToken(token: string | undefined): AdminSession | null {
+export function parseSessionToken(token: string | undefined): StaffSession | null {
   if (!token) return null;
   const parts = token.split(".");
   if (parts.length !== 2) return null;
@@ -56,18 +80,44 @@ export function parseSessionToken(token: string | undefined): AdminSession | nul
   try {
     const parsed = JSON.parse(
       Buffer.from(payloadBase64, "base64url").toString("utf8")
-    ) as AdminSession;
-    if (!parsed || parsed.role !== "admin" || parsed.exp < Date.now()) {
+    ) as {
+      email?: string;
+      name?: string;
+      role?: string;
+      outletId?: string;
+      exp?: number;
+    };
+    if (!parsed || !parsed.exp || parsed.exp < Date.now()) {
       return null;
     }
-    return parsed;
+    // Support legacy "admin" tokens cleanly as "owner"
+    const rawRole = String(parsed.role || "");
+    const role: StaffRole =
+      rawRole === "admin"
+        ? "owner"
+        : VALID_ROLES.includes(rawRole as StaffRole)
+          ? (rawRole as StaffRole)
+          : "owner";
+
+    return {
+      email: parsed.email || "admin@beprompter.in",
+      name: parsed.name || "Shaurya Pratap (Owner)",
+      role,
+      outletId: parsed.outletId || "OUT-01",
+      exp: parsed.exp,
+    };
   } catch {
     return null;
   }
 }
 
-export async function getAdminSession(): Promise<AdminSession | null> {
+export async function getAdminSession(): Promise<StaffSession | null> {
   const cookieStore = await cookies();
   const raw = cookieStore.get(SESSION_COOKIE_NAME)?.value;
   return parseSessionToken(raw);
+}
+
+export function canAccess(role: StaffRole, allowed: StaffRole[]): boolean {
+  if (role === "owner") return true;
+  return allowed.includes(role);
 }

@@ -1,7 +1,8 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getAdminSession } from "@/lib/auth";
-import { toggleMenuItemAvailability } from "@/lib/db";
+import { toggleMenuItemAvailability, updateMenuItem } from "@/lib/db";
 import { publishRealtime } from "@/lib/events";
+import type { KitchenStation } from "@/lib/types";
 
 export const dynamic = "force-dynamic";
 
@@ -13,7 +14,7 @@ export async function PATCH(
     const session = await getAdminSession();
     if (!session) {
       return NextResponse.json(
-        { error: "Admin login required" },
+        { error: "Staff login required" },
         { status: 401 }
       );
     }
@@ -22,15 +23,25 @@ export async function PATCH(
     if (!Number.isFinite(itemId)) {
       return NextResponse.json({ error: "Invalid item id" }, { status: 400 });
     }
-    const body = (await req.json()) as { isAvailable?: boolean };
-    if (typeof body.isAvailable !== "boolean") {
-      return NextResponse.json(
-        { error: "isAvailable boolean is required" },
-        { status: 400 }
-      );
-    }
 
-    const item = toggleMenuItemAvailability(itemId, body.isAvailable);
+    const body = (await req.json()) as {
+      isAvailable?: boolean;
+      name?: string;
+      description?: string;
+      price?: number;
+      station?: KitchenStation;
+      outletIdForPrice?: string;
+      outletPrice?: number;
+    };
+
+    const item =
+      typeof body.isAvailable === "boolean" &&
+      body.price === undefined &&
+      body.outletPrice === undefined &&
+      body.name === undefined
+        ? toggleMenuItemAvailability(itemId, body.isAvailable)
+        : updateMenuItem(itemId, body);
+
     if (!item) {
       return NextResponse.json({ error: "Menu item not found" }, { status: 404 });
     }
