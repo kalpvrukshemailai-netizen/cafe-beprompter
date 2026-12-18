@@ -93,12 +93,16 @@ export async function checkSupabaseHealth(): Promise<SupabaseStatusInfo> {
       .maybeSingle();
 
     if (error) {
+      const hint =
+        cfg.keyType === "anon"
+          ? "Using anon key (blocked by RLS). Add SUPABASE_SERVICE_ROLE_KEY in .env.local and Vercel Env Vars, then restart the server."
+          : "Run supabase/schema.sql in Supabase SQL Editor.";
       return {
         configured: true,
         connected: false,
         projectUrl: cfg.url,
         keyType: cfg.keyType,
-        message: `Connected to ${cfg.url}, but rms_state table check failed: ${error.message}. Run supabase/schema.sql in Supabase SQL Editor.`,
+        message: `Connected to ${cfg.url}, but rms_state check failed (${error.message}). ${hint}`,
       };
     }
 
