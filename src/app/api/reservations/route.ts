@@ -2,6 +2,8 @@ import { NextRequest, NextResponse } from "next/server";
 import { getAdminSession } from "@/lib/auth";
 import {
   createReservation,
+  ensureStoreReady,
+  flushStoreToSupabase,
   getReservations,
   logActivity,
   updateReservation,
@@ -12,6 +14,7 @@ import type { ReservationRecord } from "@/lib/types";
 export const dynamic = "force-dynamic";
 
 export async function GET(req: NextRequest) {
+  await ensureStoreReady();
   const session = await getAdminSession();
   if (!session) {
     return NextResponse.json({ error: "Staff login required" }, { status: 401 });
@@ -22,6 +25,7 @@ export async function GET(req: NextRequest) {
 
 export async function POST(req: NextRequest) {
   try {
+    await ensureStoreReady();
     const session = await getAdminSession();
     if (!session) {
       return NextResponse.json(
@@ -58,6 +62,7 @@ export async function POST(req: NextRequest) {
     });
     publishRealtime("reservation_updated", reservation.tableCode || undefined);
     publishRealtime("table_updated", reservation.tableCode || undefined);
+    await flushStoreToSupabase();
     return NextResponse.json({ reservation }, { status: 201 });
   } catch (err) {
     return NextResponse.json(
@@ -72,6 +77,7 @@ export async function POST(req: NextRequest) {
 
 export async function PATCH(req: NextRequest) {
   try {
+    await ensureStoreReady();
     const session = await getAdminSession();
     if (!session) {
       return NextResponse.json(
@@ -106,6 +112,7 @@ export async function PATCH(req: NextRequest) {
     });
     publishRealtime("reservation_updated", reservation.tableCode || undefined);
     publishRealtime("table_updated", reservation.tableCode || undefined);
+    await flushStoreToSupabase();
     return NextResponse.json({ reservation });
   } catch (err) {
     return NextResponse.json(

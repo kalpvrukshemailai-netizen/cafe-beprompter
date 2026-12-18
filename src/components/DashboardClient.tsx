@@ -222,11 +222,44 @@ export function DashboardClient({
 
   const [settingsDraft, setSettingsDraft] =
     useState<CafeSettings>(initialSettings);
+  const [supabaseStatus, setSupabaseStatus] = useState<{
+    configured: boolean;
+    connected: boolean;
+    projectUrl: string;
+    keyType: string;
+    message: string;
+  } | null>(null);
+  const [syncingSupabase, setSyncingSupabase] = useState(false);
 
   const notify = useCallback((msg: string) => {
     setBanner(msg);
     setTimeout(() => setBanner((p) => (p === msg ? null : p)), 4000);
   }, []);
+
+  const checkSupabase = useCallback(async (pushNow = false) => {
+    setSyncingSupabase(true);
+    try {
+      const res = await fetch("/api/supabase/status", {
+        method: pushNow ? "POST" : "GET",
+        cache: "no-store",
+      });
+      if (res.ok) {
+        const data = await res.json();
+        setSupabaseStatus(data);
+        if (pushNow) {
+          notify(data.message || "Supabase checked");
+        }
+      }
+    } finally {
+      setSyncingSupabase(false);
+    }
+  }, [notify]);
+
+  useEffect(() => {
+    if (tab === "settings" && !supabaseStatus) {
+      void checkSupabase(false);
+    }
+  }, [tab, supabaseStatus, checkSupabase]);
 
   const handleLogout = async () => {
     await fetch("/api/auth/logout", { method: "POST" });
@@ -997,10 +1030,57 @@ export function DashboardClient({
         )}
 
         {tab === "settings" && (
-          <form
-            onSubmit={handleSaveSettings}
-            className="mx-auto max-w-2xl space-y-4 rounded-2xl border border-stone-200 bg-white p-6"
-          >
+          <div className="mx-auto max-w-2xl space-y-5">
+            {/* Supabase Connection Card */}
+            <section className="rounded-2xl border border-stone-200 bg-white p-6 space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <h2 className="text-base font-bold text-stone-900">
+                    Supabase PostgreSQL Database
+                  </h2>
+                  <p className="text-xs text-stone-500">
+                    Project:{" "}
+                    <code>
+                      {supabaseStatus?.projectUrl ||
+                        "https://zyuoplfmkhypbjlgfcpy.supabase.co"}
+                    </code>
+                  </p>
+                </div>
+                <span
+                  className={`rounded-full px-3 py-1 text-xs font-bold ${
+                    supabaseStatus?.connected
+                      ? "bg-emerald-100 text-emerald-800"
+                      : "bg-amber-100 text-amber-900"
+                  }`}
+                >
+                  {supabaseStatus?.connected
+                    ? "Connected"
+                    : supabaseStatus?.configured
+                      ? "Schema Needed"
+                      : "Key Needed"}
+                </span>
+              </div>
+              {supabaseStatus?.message && (
+                <p className="rounded-xl bg-stone-50 p-3 text-xs text-stone-700 border border-stone-200">
+                  {supabaseStatus.message}
+                </p>
+              )}
+              <button
+                type="button"
+                onClick={() => void checkSupabase(true)}
+                disabled={syncingSupabase}
+                className="rounded-xl bg-stone-900 px-4 py-2 text-xs font-bold text-white hover:bg-stone-800 disabled:opacity-50"
+              >
+                {syncingSupabase
+                  ? "Checking & Syncing..."
+                  : "Sync & Verify Supabase"}
+              </button>
+            </section>
+
+            <form
+              onSubmit={handleSaveSettings}
+              className="space-y-4 rounded-2xl border border-stone-200 bg-white p-6"
+            >
             <h2 className="text-base font-bold text-stone-900">
               Cafe Branding, Taxes, UPI & Petpooja Configuration
             </h2>
@@ -1122,6 +1202,7 @@ export function DashboardClient({
               Save Configuration
             </button>
           </form>
+          </div>
         )}
       </main>
     </div>

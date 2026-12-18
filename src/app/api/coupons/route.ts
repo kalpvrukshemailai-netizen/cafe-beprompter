@@ -1,15 +1,23 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getAdminSession } from "@/lib/auth";
-import { createCoupon, getCoupons, toggleCoupon } from "@/lib/db";
+import {
+  createCoupon,
+  ensureStoreReady,
+  flushStoreToSupabase,
+  getCoupons,
+  toggleCoupon,
+} from "@/lib/db";
 
 export const dynamic = "force-dynamic";
 
 export async function GET() {
+  await ensureStoreReady();
   return NextResponse.json({ coupons: getCoupons() });
 }
 
 export async function POST(req: NextRequest) {
   try {
+    await ensureStoreReady();
     const session = await getAdminSession();
     if (!session) {
       return NextResponse.json(
@@ -37,6 +45,7 @@ export async function POST(req: NextRequest) {
       discountValue: Number(body.discountValue),
       minOrderAmount: Number(body.minOrderAmount || 0),
     });
+    await flushStoreToSupabase();
     return NextResponse.json({ coupon }, { status: 201 });
   } catch (err) {
     return NextResponse.json(
@@ -47,6 +56,7 @@ export async function POST(req: NextRequest) {
 }
 
 export async function PATCH(req: NextRequest) {
+  await ensureStoreReady();
   const session = await getAdminSession();
   if (!session) {
     return NextResponse.json({ error: "Staff login required" }, { status: 401 });
@@ -56,5 +66,6 @@ export async function PATCH(req: NextRequest) {
   if (!coupon) {
     return NextResponse.json({ error: "Coupon not found" }, { status: 404 });
   }
+  await flushStoreToSupabase();
   return NextResponse.json({ coupon });
 }

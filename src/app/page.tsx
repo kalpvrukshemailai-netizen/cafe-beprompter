@@ -8,11 +8,17 @@ import {
 import Link from "next/link";
 import { QrScanner } from "@/components/QrScanner";
 import { getAdminSession } from "@/lib/auth";
-import { getAnalyticsSummary, getSettings, getTables } from "@/lib/db";
+import {
+  ensureStoreReady,
+  getAnalyticsSummary,
+  getSettings,
+  getTables,
+} from "@/lib/db";
 
 export const dynamic = "force-dynamic";
 
 export default async function HomePage() {
+  await ensureStoreReady();
   const settings = getSettings();
   const tables = getTables();
   const session = await getAdminSession();

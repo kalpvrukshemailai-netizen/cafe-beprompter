@@ -1,10 +1,11 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getAdminSession } from "@/lib/auth";
-import { getCustomerByPhone, getCustomers } from "@/lib/db";
+import { ensureStoreReady, getCustomerByPhone, getCustomers } from "@/lib/db";
 
 export const dynamic = "force-dynamic";
 
 export async function GET(req: NextRequest) {
+  await ensureStoreReady();
   const phone = req.nextUrl.searchParams.get("phone");
   if (phone) {
     const customer = getCustomerByPhone(phone);

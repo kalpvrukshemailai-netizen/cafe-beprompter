@@ -4,6 +4,8 @@ import { getAdminSession } from "@/lib/auth";
 import {
   combineTables,
   createTable,
+  ensureStoreReady,
+  flushStoreToSupabase,
   getTables,
   logActivity,
   moveTableOrders,
@@ -13,6 +15,7 @@ import { publishRealtime } from "@/lib/events";
 export const dynamic = "force-dynamic";
 
 export async function GET(req: NextRequest) {
+  await ensureStoreReady();
   const outletId = req.nextUrl.searchParams.get("outletId") || undefined;
   const tables = getTables(outletId);
   const includeQr = req.nextUrl.searchParams.get("includeQr") === "1";
@@ -45,6 +48,7 @@ export async function GET(req: NextRequest) {
 
 export async function POST(req: NextRequest) {
   try {
+    await ensureStoreReady();
     const session = await getAdminSession();
     if (!session) {
       return NextResponse.json(
@@ -77,6 +81,7 @@ export async function POST(req: NextRequest) {
       });
       publishRealtime("table_updated", target.code, { status: target.status });
       publishRealtime("order_updated", target.code, {});
+      await flushStoreToSupabase();
       return NextResponse.json({ table: target });
     }
 
@@ -90,6 +95,7 @@ export async function POST(req: NextRequest) {
         details: `Combined ${body.primaryCode} + ${body.secondaryCode}`,
       });
       publishRealtime("table_updated", primary.code, { status: primary.status });
+      await flushStoreToSupabase();
       return NextResponse.json({ table: primary });
     }
 
@@ -107,6 +113,7 @@ export async function POST(req: NextRequest) {
       seats: Number(body.seats || 4),
     });
     publishRealtime("table_updated", table.code, { status: table.status });
+    await flushStoreToSupabase();
     return NextResponse.json({ table }, { status: 201 });
   } catch (err) {
     return NextResponse.json(

@@ -1,10 +1,11 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getAdminSession } from "@/lib/auth";
-import { getAnalyticsSummary } from "@/lib/db";
+import { ensureStoreReady, getAnalyticsSummary } from "@/lib/db";
 
 export const dynamic = "force-dynamic";
 
 export async function GET(req: NextRequest) {
+  await ensureStoreReady();
   const session = await getAdminSession();
   if (!session) {
     return NextResponse.json({ error: "Staff login required" }, { status: 401 });

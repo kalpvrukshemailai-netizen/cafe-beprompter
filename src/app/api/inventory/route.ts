@@ -3,6 +3,8 @@ import { getAdminSession } from "@/lib/auth";
 import {
   adjustInventoryStock,
   createInventoryItem,
+  ensureStoreReady,
+  flushStoreToSupabase,
   getInventory,
   getRecipes,
   getStockMovements,
@@ -14,6 +16,7 @@ import { publishRealtime } from "@/lib/events";
 export const dynamic = "force-dynamic";
 
 export async function GET(req: NextRequest) {
+  await ensureStoreReady();
   const session = await getAdminSession();
   if (!session) {
     return NextResponse.json({ error: "Staff login required" }, { status: 401 });
@@ -28,6 +31,7 @@ export async function GET(req: NextRequest) {
 
 export async function POST(req: NextRequest) {
   try {
+    await ensureStoreReady();
     const session = await getAdminSession();
     if (!session) {
       return NextResponse.json(
@@ -71,6 +75,7 @@ export async function POST(req: NextRequest) {
         supplierName: body.supplierName || "Local Supplier",
       });
       publishRealtime("inventory_updated");
+      await flushStoreToSupabase();
       return NextResponse.json({ item }, { status: 201 });
     }
 
@@ -98,6 +103,7 @@ export async function POST(req: NextRequest) {
         })`,
       });
       publishRealtime("inventory_updated");
+      await flushStoreToSupabase();
       return NextResponse.json({ item });
     }
 
@@ -114,6 +120,7 @@ export async function POST(req: NextRequest) {
         qtyPerServing: Number(body.qtyPerServing),
       });
       publishRealtime("inventory_updated");
+      await flushStoreToSupabase();
       return NextResponse.json({ recipe });
     }
 

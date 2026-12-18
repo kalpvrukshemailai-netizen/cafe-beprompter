@@ -1,12 +1,18 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getAdminSession } from "@/lib/auth";
-import { createWaiterCall, getWaiterCalls } from "@/lib/db";
+import {
+  createWaiterCall,
+  ensureStoreReady,
+  flushStoreToSupabase,
+  getWaiterCalls,
+} from "@/lib/db";
 import { publishRealtime } from "@/lib/events";
 import type { WaiterRequestType } from "@/lib/types";
 
 export const dynamic = "force-dynamic";
 
 export async function GET(req: NextRequest) {
+  await ensureStoreReady();
   const session = await getAdminSession();
   if (!session) {
     return NextResponse.json(
@@ -22,6 +28,7 @@ export async function GET(req: NextRequest) {
 
 export async function POST(req: NextRequest) {
   try {
+    await ensureStoreReady();
     const body = (await req.json()) as {
       tableCode: string;
       requestType?: WaiterRequestType;
@@ -45,6 +52,7 @@ export async function POST(req: NextRequest) {
       callId: call.id,
       requestType: call.requestType,
     });
+    await flushStoreToSupabase();
 
     return NextResponse.json({ waiterCall: call }, { status: 201 });
   } catch (err) {

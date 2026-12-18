@@ -1,10 +1,17 @@
 import { NextRequest, NextResponse } from "next/server";
 import { canAccess, getAdminSession } from "@/lib/auth";
-import { createOutlet, getOutlets, logActivity } from "@/lib/db";
+import {
+  createOutlet,
+  ensureStoreReady,
+  flushStoreToSupabase,
+  getOutlets,
+  logActivity,
+} from "@/lib/db";
 
 export const dynamic = "force-dynamic";
 
 export async function GET() {
+  await ensureStoreReady();
   const session = await getAdminSession();
   if (!session) {
     return NextResponse.json({ error: "Staff login required" }, { status: 401 });
@@ -14,6 +21,7 @@ export async function GET() {
 
 export async function POST(req: NextRequest) {
   try {
+    await ensureStoreReady();
     const session = await getAdminSession();
     if (!session || !canAccess(session.role, ["owner", "manager"])) {
       return NextResponse.json(
@@ -43,6 +51,7 @@ export async function POST(req: NextRequest) {
       action: "OUTLET_CREATED",
       details: `Added new branch: ${outlet.name} (${outlet.city})`,
     });
+    await flushStoreToSupabase();
     return NextResponse.json({ outlet }, { status: 201 });
   } catch (err) {
     return NextResponse.json(

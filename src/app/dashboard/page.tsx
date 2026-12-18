@@ -2,6 +2,7 @@ import { redirect } from "next/navigation";
 import { DashboardClient, type RmsTabId } from "@/components/DashboardClient";
 import { getAdminSession } from "@/lib/auth";
 import {
+  ensureStoreReady,
   getActivityLogs,
   getAnalyticsSummary,
   getCampaigns,
@@ -36,6 +37,7 @@ export default async function DashboardPage({
     redirect("/login?next=/dashboard");
   }
 
+  await ensureStoreReady();
   const params = await searchParams;
   const outletId = session.outletId || "OUT-01";
 

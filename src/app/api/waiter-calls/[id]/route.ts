@@ -1,6 +1,10 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getAdminSession } from "@/lib/auth";
-import { updateWaiterCallStatus } from "@/lib/db";
+import {
+  ensureStoreReady,
+  flushStoreToSupabase,
+  updateWaiterCallStatus,
+} from "@/lib/db";
 import { publishRealtime } from "@/lib/events";
 import type { WaiterCallStatus } from "@/lib/types";
 
@@ -11,6 +15,7 @@ export async function PATCH(
   context: { params: Promise<{ id: string }> }
 ) {
   try {
+    await ensureStoreReady();
     const session = await getAdminSession();
     if (!session) {
       return NextResponse.json(
@@ -35,6 +40,7 @@ export async function PATCH(
       callId: updated.id,
       status: updated.status,
     });
+    await flushStoreToSupabase();
     return NextResponse.json({ waiterCall: updated });
   } catch (err) {
     return NextResponse.json(

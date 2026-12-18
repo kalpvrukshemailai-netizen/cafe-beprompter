@@ -1,6 +1,7 @@
 import Link from "next/link";
 import { CustomerTableClient } from "@/components/CustomerTableClient";
 import {
+  ensureStoreReady,
   getCategories,
   getMenuItems,
   getOrders,
@@ -16,6 +17,7 @@ export default async function TableOrderingPage({
 }: {
   params: Promise<{ tableCode: string }>;
 }) {
+  await ensureStoreReady();
   const { tableCode } = await params;
   const table = getTableByCode(tableCode);
 

@@ -3,6 +3,8 @@ import { getAdminSession } from "@/lib/auth";
 import {
   createCategory,
   createMenuItem,
+  ensureStoreReady,
+  flushStoreToSupabase,
   getCategories,
   getMenuItems,
   getSettings,
@@ -13,6 +15,7 @@ import type { KitchenStation } from "@/lib/types";
 export const dynamic = "force-dynamic";
 
 export async function GET(req: NextRequest) {
+  await ensureStoreReady();
   const outletId = req.nextUrl.searchParams.get("outletId") || undefined;
   const categories = getCategories();
   const items = getMenuItems(outletId);
@@ -22,6 +25,7 @@ export async function GET(req: NextRequest) {
 
 export async function POST(req: NextRequest) {
   try {
+    await ensureStoreReady();
     const session = await getAdminSession();
     if (!session) {
       return NextResponse.json(
@@ -55,6 +59,7 @@ export async function POST(req: NextRequest) {
         station: body.station || "hot_kitchen",
       });
       publishRealtime("menu_updated", undefined, { categoryId: category.id });
+      await flushStoreToSupabase();
       return NextResponse.json({ category }, { status: 201 });
     }
 
@@ -78,6 +83,7 @@ export async function POST(req: NextRequest) {
     });
 
     publishRealtime("menu_updated", undefined, { itemId: item.id });
+    await flushStoreToSupabase();
     return NextResponse.json({ item }, { status: 201 });
   } catch (err) {
     return NextResponse.json(

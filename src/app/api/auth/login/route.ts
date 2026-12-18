@@ -4,10 +4,11 @@ import {
   SESSION_COOKIE_NAME,
   verifyStaffCredentials,
 } from "@/lib/auth";
-import { logActivity } from "@/lib/db";
+import { ensureStoreReady, flushStoreToSupabase, logActivity } from "@/lib/db";
 
 export async function POST(req: NextRequest) {
   try {
+    await ensureStoreReady();
     const body = (await req.json()) as { email?: string; password?: string };
     const email = body.email || "";
     const password = body.password || "";
@@ -28,6 +29,7 @@ export async function POST(req: NextRequest) {
       action: "STAFF_LOGIN",
       details: `${user.name} (${user.role}) signed into RMS portal`,
     });
+    await flushStoreToSupabase();
 
     const res = NextResponse.json({
       ok: true,

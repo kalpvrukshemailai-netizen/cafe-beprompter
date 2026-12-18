@@ -1,14 +1,21 @@
 import { NextRequest, NextResponse } from "next/server";
-import { createFeedback, getFeedback } from "@/lib/db";
+import {
+  createFeedback,
+  ensureStoreReady,
+  flushStoreToSupabase,
+  getFeedback,
+} from "@/lib/db";
 
 export const dynamic = "force-dynamic";
 
 export async function GET() {
+  await ensureStoreReady();
   return NextResponse.json({ feedback: getFeedback() });
 }
 
 export async function POST(req: NextRequest) {
   try {
+    await ensureStoreReady();
     const body = (await req.json()) as {
       orderId?: number | null;
       tableCode: string;
@@ -24,6 +31,7 @@ export async function POST(req: NextRequest) {
       );
     }
     const entry = createFeedback(body);
+    await flushStoreToSupabase();
     return NextResponse.json({ feedback: entry }, { status: 201 });
   } catch (err) {
     return NextResponse.json(

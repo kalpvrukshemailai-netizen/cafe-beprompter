@@ -2,6 +2,8 @@ import { NextRequest, NextResponse } from "next/server";
 import { getAdminSession } from "@/lib/auth";
 import {
   createWaitlistEntry,
+  ensureStoreReady,
+  flushStoreToSupabase,
   getWaitlist,
   logActivity,
   updateWaitlistEntry,
@@ -12,6 +14,7 @@ import type { WaitlistEntry } from "@/lib/types";
 export const dynamic = "force-dynamic";
 
 export async function GET(req: NextRequest) {
+  await ensureStoreReady();
   const session = await getAdminSession();
   if (!session) {
     return NextResponse.json({ error: "Staff login required" }, { status: 401 });
@@ -22,6 +25,7 @@ export async function GET(req: NextRequest) {
 
 export async function POST(req: NextRequest) {
   try {
+    await ensureStoreReady();
     const session = await getAdminSession();
     if (!session) {
       return NextResponse.json(
@@ -54,6 +58,7 @@ export async function POST(req: NextRequest) {
       details: `${entry.guestName} (${entry.partySize}p, est ${entry.estimatedWaitMins}m)`,
     });
     publishRealtime("waitlist_updated");
+    await flushStoreToSupabase();
     return NextResponse.json({ entry }, { status: 201 });
   } catch (err) {
     return NextResponse.json(
@@ -65,6 +70,7 @@ export async function POST(req: NextRequest) {
 
 export async function PATCH(req: NextRequest) {
   try {
+    await ensureStoreReady();
     const session = await getAdminSession();
     if (!session) {
       return NextResponse.json(
@@ -104,6 +110,7 @@ export async function PATCH(req: NextRequest) {
     });
     publishRealtime("waitlist_updated");
     publishRealtime("table_updated", entry.tableCode || undefined);
+    await flushStoreToSupabase();
     return NextResponse.json({ entry });
   } catch (err) {
     return NextResponse.json(

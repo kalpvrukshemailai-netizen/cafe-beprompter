@@ -1,7 +1,14 @@
 import { NextRequest, NextResponse } from "next/server";
 import QRCode from "qrcode";
 import { getAdminSession } from "@/lib/auth";
-import { createOrder, getOrders, getSettings, logActivity } from "@/lib/db";
+import {
+  createOrder,
+  ensureStoreReady,
+  flushStoreToSupabase,
+  getOrders,
+  getSettings,
+  logActivity,
+} from "@/lib/db";
 import { publishRealtime } from "@/lib/events";
 import { pushOrderToPetpooja } from "@/lib/petpooja";
 import type { OrderType, SelectedCustomization } from "@/lib/types";
@@ -9,6 +16,7 @@ import type { OrderType, SelectedCustomization } from "@/lib/types";
 export const dynamic = "force-dynamic";
 
 export async function GET(req: NextRequest) {
+  await ensureStoreReady();
   const tableCode = req.nextUrl.searchParams.get("tableCode") || undefined;
   const outletId = req.nextUrl.searchParams.get("outletId") || undefined;
   const orderType = (req.nextUrl.searchParams.get("orderType") || undefined) as
@@ -30,6 +38,7 @@ export async function GET(req: NextRequest) {
 
 export async function POST(req: NextRequest) {
   try {
+    await ensureStoreReady();
     const body = (await req.json()) as {
       outletId?: string;
       tableCode?: string;
@@ -93,6 +102,7 @@ export async function POST(req: NextRequest) {
     publishRealtime("inventory_updated", undefined, { orderId: created.id });
 
     const syncedOrder = await pushOrderToPetpooja(created);
+    await flushStoreToSupabase();
 
     if (syncedOrder.paymentMethod === "upi") {
       const settings = getSettings();

@@ -1,6 +1,12 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getAdminSession } from "@/lib/auth";
-import { getOrderById, getPetpoojaLogs, getSettings } from "@/lib/db";
+import {
+  ensureStoreReady,
+  flushStoreToSupabase,
+  getOrderById,
+  getPetpoojaLogs,
+  getSettings,
+} from "@/lib/db";
 import {
   processPetpoojaStatusWebhook,
   pushOrderToPetpooja,
@@ -10,6 +16,7 @@ import type { OrderStatus } from "@/lib/types";
 export const dynamic = "force-dynamic";
 
 export async function GET() {
+  await ensureStoreReady();
   const session = await getAdminSession();
   if (!session) {
     return NextResponse.json({ error: "Admin login required" }, { status: 401 });
@@ -27,6 +34,7 @@ export async function GET() {
 
 export async function POST(req: NextRequest) {
   try {
+    await ensureStoreReady();
     const session = await getAdminSession();
     if (!session) {
       return NextResponse.json(
@@ -55,6 +63,7 @@ export async function POST(req: NextRequest) {
         return NextResponse.json({ error: "Order not found" }, { status: 404 });
       }
       const synced = await pushOrderToPetpooja(order);
+      await flushStoreToSupabase();
       return NextResponse.json({ order: synced });
     }
 
@@ -71,6 +80,7 @@ export async function POST(req: NextRequest) {
         markPaid: body.markPaid,
         paymentMethod: body.paymentMethod,
       });
+      await flushStoreToSupabase();
       return NextResponse.json({ order: updated });
     }
 

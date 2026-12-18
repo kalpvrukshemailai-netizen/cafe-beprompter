@@ -1,6 +1,8 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getAdminSession } from "@/lib/auth";
 import {
+  ensureStoreReady,
+  flushStoreToSupabase,
   getOrders,
   getSettings,
   getTableByCode,
@@ -17,6 +19,7 @@ export async function GET(
   _req: NextRequest,
   context: { params: Promise<{ code: string }> }
 ) {
+  await ensureStoreReady();
   const { code } = await context.params;
   const upper = code.toUpperCase();
   const table =
@@ -53,6 +56,7 @@ export async function PATCH(
   req: NextRequest,
   context: { params: Promise<{ code: string }> }
 ) {
+  await ensureStoreReady();
   const session = await getAdminSession();
   if (!session) {
     return NextResponse.json(
@@ -88,5 +92,6 @@ export async function PATCH(
     }`,
   });
   publishRealtime("table_updated", table.code, { status: table.status });
+  await flushStoreToSupabase();
   return NextResponse.json({ table });
 }

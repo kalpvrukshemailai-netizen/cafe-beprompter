@@ -1,5 +1,6 @@
 import { CustomerTableClient } from "@/components/CustomerTableClient";
 import {
+  ensureStoreReady,
   getCategories,
   getMenuItems,
   getOrders,
@@ -11,7 +12,8 @@ import type { TableInfo } from "@/lib/types";
 
 export const dynamic = "force-dynamic";
 
-export default function MenuPage() {
+export default async function MenuPage() {
+  await ensureStoreReady();
   const tables = getTables();
   const emptyTable: TableInfo = {
     id: 0,

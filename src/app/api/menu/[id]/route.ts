@@ -1,6 +1,11 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getAdminSession } from "@/lib/auth";
-import { toggleMenuItemAvailability, updateMenuItem } from "@/lib/db";
+import {
+  ensureStoreReady,
+  flushStoreToSupabase,
+  toggleMenuItemAvailability,
+  updateMenuItem,
+} from "@/lib/db";
 import { publishRealtime } from "@/lib/events";
 import type { KitchenStation } from "@/lib/types";
 
@@ -11,6 +16,7 @@ export async function PATCH(
   context: { params: Promise<{ id: string }> }
 ) {
   try {
+    await ensureStoreReady();
     const session = await getAdminSession();
     if (!session) {
       return NextResponse.json(
@@ -50,6 +56,7 @@ export async function PATCH(
       itemId: item.id,
       isAvailable: item.isAvailable,
     });
+    await flushStoreToSupabase();
     return NextResponse.json({ item });
   } catch (err) {
     return NextResponse.json(

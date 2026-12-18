@@ -1,6 +1,11 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import {
+  getSupabaseClient,
+  loadStateFromSupabase,
+  saveStateToSupabase,
+} from "./supabase";
 import type {
   ActivityLog,
   AnalyticsSummary,
@@ -80,6 +85,8 @@ interface StoreState {
 const globalForStore = globalThis as unknown as {
   __beprompterStore?: StoreState;
   __beprompterPersistPath?: string;
+  __beprompterLastHydratedAt?: number;
+  __beprompterPendingSync?: Promise<boolean> | null;
 };
 
 function resolvePersistPath(): string {
@@ -725,6 +732,67 @@ function persistStore(state: StoreState): void {
   } catch {
     // Continue in memory if filesystem is locked
   }
+
+  if (getSupabaseClient()) {
+    const p = saveStateToSupabase(state).catch(() => false);
+    globalForStore.__beprompterPendingSync = p;
+  }
+}
+
+export async function ensureStoreReady(): Promise<void> {
+  const client = getSupabaseClient();
+  if (!client) {
+    getStore();
+    return;
+  }
+
+  // Wait for any local write in flight before re-hydrating
+  if (globalForStore.__beprompterPendingSync) {
+    await globalForStore.__beprompterPendingSync;
+    globalForStore.__beprompterPendingSync = null;
+  }
+
+  const now = Date.now();
+  const last = globalForStore.__beprompterLastHydratedAt || 0;
+  // Refresh from Supabase if cold start or >1.5s elapsed (keeps multi-instance Vercel consistent)
+  if (!globalForStore.__beprompterStore || now - last > 1500) {
+    const remote = await loadStateFromSupabase<StoreState>();
+    if (
+      remote &&
+      Array.isArray(remote.tables) &&
+      Array.isArray(remote.outlets) &&
+      Array.isArray(remote.staff)
+    ) {
+      globalForStore.__beprompterStore = remote;
+      globalForStore.__beprompterLastHydratedAt = now;
+      try {
+        fs.writeFileSync(
+          resolvePersistPath(),
+          JSON.stringify(remote, null, 2),
+          "utf8"
+        );
+      } catch {
+        // ignore
+      }
+      return;
+    }
+
+    // First-time Supabase initialization: seed remote rms_state & tables
+    const initial = getStore();
+    await saveStateToSupabase(initial);
+    globalForStore.__beprompterLastHydratedAt = now;
+  }
+}
+
+export async function flushStoreToSupabase(): Promise<void> {
+  if (!getSupabaseClient()) return;
+  if (globalForStore.__beprompterPendingSync) {
+    await globalForStore.__beprompterPendingSync;
+    globalForStore.__beprompterPendingSync = null;
+  } else if (globalForStore.__beprompterStore) {
+    await saveStateToSupabase(globalForStore.__beprompterStore);
+  }
+  globalForStore.__beprompterLastHydratedAt = Date.now();
 }
 
 export function logActivity(input: {

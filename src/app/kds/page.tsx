@@ -1,7 +1,7 @@
 import { redirect } from "next/navigation";
 import { StandaloneKdsClient } from "@/components/rms/StandaloneKdsClient";
 import { getAdminSession } from "@/lib/auth";
-import { getOrders } from "@/lib/db";
+import { ensureStoreReady, getOrders } from "@/lib/db";
 
 export const dynamic = "force-dynamic";
 
@@ -10,6 +10,7 @@ export default async function KdsPage() {
   if (!session) {
     redirect("/login?next=/kds");
   }
+  await ensureStoreReady();
   const outletId = session.outletId || "OUT-01";
   return (
     <StandaloneKdsClient

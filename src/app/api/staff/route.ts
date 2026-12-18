@@ -2,6 +2,8 @@ import { NextRequest, NextResponse } from "next/server";
 import { canAccess, getAdminSession } from "@/lib/auth";
 import {
   createStaffAccount,
+  ensureStoreReady,
+  flushStoreToSupabase,
   getStaff,
   logActivity,
   updateStaffMember,
@@ -12,6 +14,7 @@ import type { StaffRole } from "@/lib/types";
 export const dynamic = "force-dynamic";
 
 export async function GET(req: NextRequest) {
+  await ensureStoreReady();
   const session = await getAdminSession();
   if (!session) {
     return NextResponse.json({ error: "Staff login required" }, { status: 401 });
@@ -22,6 +25,7 @@ export async function GET(req: NextRequest) {
 
 export async function POST(req: NextRequest) {
   try {
+    await ensureStoreReady();
     const session = await getAdminSession();
     if (!session || !canAccess(session.role, ["owner", "manager"])) {
       return NextResponse.json(
@@ -59,6 +63,7 @@ export async function POST(req: NextRequest) {
       details: `Added ${member.name} as ${member.role}`,
     });
     publishRealtime("staff_updated");
+    await flushStoreToSupabase();
     return NextResponse.json({ member }, { status: 201 });
   } catch (err) {
     return NextResponse.json(
@@ -70,6 +75,7 @@ export async function POST(req: NextRequest) {
 
 export async function PATCH(req: NextRequest) {
   try {
+    await ensureStoreReady();
     const session = await getAdminSession();
     if (!session) {
       return NextResponse.json(
@@ -109,6 +115,7 @@ export async function PATCH(req: NextRequest) {
         : `Updated ${member.name} (${member.role}, ${member.assignedSection})`,
     });
     publishRealtime("staff_updated");
+    await flushStoreToSupabase();
     return NextResponse.json({ member });
   } catch (err) {
     return NextResponse.json(

@@ -3,6 +3,8 @@ import QRCode from "qrcode";
 import { canAccess, getAdminSession } from "@/lib/auth";
 import {
   editOrderItems,
+  ensureStoreReady,
+  flushStoreToSupabase,
   getOrderById,
   getSettings,
   logActivity,
@@ -22,6 +24,7 @@ export async function PATCH(
   context: { params: Promise<{ id: string }> }
 ) {
   try {
+    await ensureStoreReady();
     const { id } = await context.params;
     const orderId = Number(id);
     if (!Number.isFinite(orderId)) {
@@ -179,6 +182,7 @@ export async function PATCH(
         width: 240,
         margin: 2,
       });
+      await flushStoreToSupabase();
       publishRealtime("payment_updated", updated.tableCode, {
         orderId: updated.id,
         paymentStatus: updated.paymentStatus,
@@ -263,6 +267,7 @@ export async function PATCH(
       });
     }
 
+    await flushStoreToSupabase();
     return NextResponse.json({ order: updated });
   } catch (err) {
     return NextResponse.json(
