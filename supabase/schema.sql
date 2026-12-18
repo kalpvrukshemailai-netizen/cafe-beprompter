@@ -153,6 +153,13 @@ CREATE TABLE IF NOT EXISTS public.feedback (
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
+CREATE INDEX IF NOT EXISTS idx_cafe_tables_outlet ON public.cafe_tables (outlet_id);
+CREATE INDEX IF NOT EXISTS idx_orders_outlet_created ON public.orders (outlet_id, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_orders_table_code ON public.orders (table_code);
+CREATE INDEX IF NOT EXISTS idx_waiter_calls_outlet_status ON public.waiter_calls (outlet_id, status);
+CREATE INDEX IF NOT EXISTS idx_reservations_outlet_date ON public.reservations (outlet_id, date);
+CREATE INDEX IF NOT EXISTS idx_activity_logs_outlet_created ON public.activity_logs (outlet_id, created_at DESC);
+
 -- Enable RLS (server routes use SUPABASE_SERVICE_ROLE_KEY which bypasses RLS safely)
 ALTER TABLE public.rms_state ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.outlets ENABLE ROW LEVEL SECURITY;
