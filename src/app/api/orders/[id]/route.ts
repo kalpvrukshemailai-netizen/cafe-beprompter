@@ -126,6 +126,17 @@ export async function PATCH(
         orderId: updated.id,
         status: updated.status,
       });
+      if (body.status === "ready") {
+        publishRealtime("waiter_call_created", updated.tableCode, {
+          requestType: "assistance",
+          orderNumber: updated.orderNumber,
+        });
+      }
+      if (body.status === "served") {
+        publishRealtime("waiter_call_updated", updated.tableCode, {
+          orderNumber: updated.orderNumber,
+        });
+      }
     }
 
     if (body.dispatchStatus) {

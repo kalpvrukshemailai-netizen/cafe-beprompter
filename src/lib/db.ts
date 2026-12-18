@@ -18,7 +18,6 @@ import type {
   OrderStatus,
   OrderType,
   Outlet,
-  PaymentEntry,
   PaymentMethod,
   PaymentStatus,
   PetpoojaSyncLog,
@@ -95,10 +94,10 @@ function resolvePersistPath(): string {
   );
 
   const candidates = isServerless
-    ? [path.join(os.tmpdir(), "beprompter-rms-v2.json")]
+    ? [path.join(os.tmpdir(), "beprompter-rms-v3.json")]
     : [
-        path.join(process.cwd(), "data", "cafe-rms.json"),
-        path.join(os.tmpdir(), "beprompter-rms-v2.json"),
+        path.join(process.cwd(), "data", "cafe-rms-v3.json"),
+        path.join(os.tmpdir(), "beprompter-rms-v3.json"),
       ];
 
   for (const filePath of candidates) {
@@ -117,7 +116,7 @@ function resolvePersistPath(): string {
 
   globalForStore.__beprompterPersistPath = path.join(
     os.tmpdir(),
-    "beprompter-rms-v2.json"
+    "beprompter-rms-v3.json"
   );
   return globalForStore.__beprompterPersistPath;
 }
@@ -125,11 +124,6 @@ function resolvePersistPath(): string {
 function createSeedState(): StoreState {
   const now = new Date();
   const isoNow = now.toISOString();
-  const todayStr = isoNow.slice(0, 10);
-  const hoursAgo = (h: number) =>
-    new Date(now.getTime() - h * 60 * 60 * 1000).toISOString();
-  const minsAgo = (m: number) =>
-    new Date(now.getTime() - m * 60 * 1000).toISOString();
 
   const cafeName = process.env.NEXT_PUBLIC_CAFE_NAME || "Roast & Ritual Cafe";
   const poweredBy = process.env.NEXT_PUBLIC_POWERED_BY || "BePrompter Services";
@@ -202,10 +196,6 @@ function createSeedState(): StoreState {
   const tables: TableInfo[] = zones.map((z, idx) => {
     const num = String(idx + 1).padStart(2, "0");
     const code = `T${num}`;
-    const isT03 = code === "T03";
-    const isT07 = code === "T07";
-    const isT09 = code === "T09";
-    const isT11 = code === "T11";
     return {
       id: idx + 1,
       outletId: "OUT-01",
@@ -213,22 +203,16 @@ function createSeedState(): StoreState {
       name: `Table ${num}`,
       zone: z.zone,
       seats: z.seats,
-      status: isT03 || isT07
-        ? "occupied"
-        : isT09
-          ? "reserved"
-          : isT11
-            ? "cleaning"
-            : "available",
-      seatedAt: isT03 ? minsAgo(24) : isT07 ? minsAgo(8) : null,
-      guestName: isT03 ? "Priya Kapoor" : isT07 ? "Kabir Malhotra" : isT09 ? "Vikram Rao (7:30 PM)" : null,
-      partySize: isT03 ? 3 : isT07 ? 5 : isT09 ? 4 : null,
-      assignedWaiter: idx < 6 ? "Ravi Kumar" : "Ananya Verma",
+      status: "available",
+      seatedAt: null,
+      guestName: null,
+      partySize: null,
+      assignedWaiter: null,
       mergedWithCode: null,
     };
   });
 
-  // Add 4 tables for Outlet 2 so multi-outlet floor plan works out of the box
+  // Add 4 tables for Outlet 2 (all available, zero demo data)
   for (let i = 1; i <= 4; i++) {
     const code = `IND-T0${i}`;
     tables.push({
@@ -238,11 +222,11 @@ function createSeedState(): StoreState {
       name: `Indiranagar T0${i}`,
       zone: i <= 2 ? "Counter" : "Lounge",
       seats: i <= 2 ? 2 : 4,
-      status: i === 1 ? "occupied" : "available",
-      seatedAt: i === 1 ? minsAgo(15) : null,
-      guestName: i === 1 ? "Sneha Iyer" : null,
-      partySize: i === 1 ? 2 : null,
-      assignedWaiter: "Karthik S",
+      status: "available",
+      seatedAt: null,
+      guestName: null,
+      partySize: null,
+      assignedWaiter: null,
       mergedWithCode: null,
     });
   }
@@ -574,540 +558,19 @@ function createSeedState(): StoreState {
     },
   ];
 
-  const customers: CustomerProfile[] = [
-    {
-      phone: "9876543210",
-      name: "Aarav Sharma",
-      loyaltyPoints: 145,
-      totalVisits: 4,
-      totalSpent: 2480,
-      optedInPromo: true,
-      lastVisitAt: hoursAgo(2),
-    },
-    {
-      phone: "9811122334",
-      name: "Meera Nair",
-      loyaltyPoints: 80,
-      totalVisits: 2,
-      totalSpent: 1120,
-      optedInPromo: true,
-      lastVisitAt: hoursAgo(4),
-    },
-    {
-      phone: "9900112233",
-      name: "Priya Kapoor",
-      loyaltyPoints: 55,
-      totalVisits: 3,
-      totalSpent: 1640,
-      optedInPromo: false,
-      lastVisitAt: minsAgo(11),
-    },
-  ];
-
-  const seedOrdersDef: {
-    outletId: string;
-    orderNumber: string;
-    orderType: OrderType;
-    dispatchStatus: DispatchStatus | null;
-    deliveryAddress: string;
-    deliveryChannel: "direct" | "zomato" | "swiggy";
-    tableCode: string;
-    tableName: string;
-    customerName: string;
-    customerPhone: string;
-    status: OrderStatus;
-    paymentStatus: PaymentStatus;
-    paymentMethod: PaymentMethod;
-    createdAt: string;
-    items: { item: MenuItem; qty: number; note: string }[];
-  }[] = [
-    {
-      outletId: "OUT-01",
-      orderNumber: "BP-1001",
-      orderType: "dine_in",
-      dispatchStatus: null,
-      deliveryAddress: "",
-      deliveryChannel: "direct",
-      tableCode: "T01",
-      tableName: "Table 01",
-      customerName: "Aarav Sharma",
-      customerPhone: "9876543210",
-      status: "served",
-      paymentStatus: "paid",
-      paymentMethod: "upi",
-      createdAt: hoursAgo(4),
-      items: [
-        { item: menuItems[0], qty: 2, note: "Extra hot" },
-        { item: menuItems[6], qty: 1, note: "" },
-      ],
-    },
-    {
-      outletId: "OUT-01",
-      orderNumber: "BP-1002",
-      orderType: "dine_in",
-      dispatchStatus: null,
-      deliveryAddress: "",
-      deliveryChannel: "direct",
-      tableCode: "T04",
-      tableName: "Table 04",
-      customerName: "Meera Nair",
-      customerPhone: "9811122334",
-      status: "served",
-      paymentStatus: "paid",
-      paymentMethod: "cash",
-      createdAt: hoursAgo(3),
-      items: [
-        { item: menuItems[3], qty: 2, note: "Less ice" },
-        { item: menuItems[9], qty: 1, note: "" },
-        { item: menuItems[11], qty: 2, note: "Warm please" },
-      ],
-    },
-    {
-      outletId: "OUT-01",
-      orderNumber: "BP-1003",
-      orderType: "takeaway",
-      dispatchStatus: "delivered",
-      deliveryAddress: "Pickup Counter",
-      deliveryChannel: "direct",
-      tableCode: "TAKEAWAY",
-      tableName: "Takeaway",
-      customerName: "Rohan Verma",
-      customerPhone: "9888776655",
-      status: "served",
-      paymentStatus: "paid",
-      paymentMethod: "upi",
-      createdAt: hoursAgo(1),
-      items: [
-        { item: menuItems[2], qty: 1, note: "" },
-        { item: menuItems[10], qty: 1, note: "Cut into halves" },
-        { item: menuItems[12], qty: 1, note: "" },
-      ],
-    },
-    {
-      outletId: "OUT-01",
-      orderNumber: "BP-1004",
-      orderType: "dine_in",
-      dispatchStatus: null,
-      deliveryAddress: "",
-      deliveryChannel: "direct",
-      tableCode: "T03",
-      tableName: "Table 03",
-      customerName: "Priya Kapoor",
-      customerPhone: "9900112233",
-      status: "preparing",
-      paymentStatus: "unpaid",
-      paymentMethod: null,
-      createdAt: minsAgo(11),
-      items: [
-        { item: menuItems[0], qty: 1, note: "Oat milk" },
-        { item: menuItems[6], qty: 1, note: "No chili flakes" },
-      ],
-    },
-    {
-      outletId: "OUT-01",
-      orderNumber: "BP-1005",
-      orderType: "dine_in",
-      dispatchStatus: null,
-      deliveryAddress: "",
-      deliveryChannel: "direct",
-      tableCode: "T07",
-      tableName: "Table 07",
-      customerName: "Kabir Malhotra",
-      customerPhone: "",
-      status: "new",
-      paymentStatus: "unpaid",
-      paymentMethod: null,
-      createdAt: minsAgo(3),
-      items: [
-        { item: menuItems[3], qty: 2, note: "" },
-        { item: menuItems[10], qty: 2, note: "Extra crispy" },
-        { item: menuItems[12], qty: 1, note: "" },
-      ],
-    },
-    {
-      outletId: "OUT-01",
-      orderNumber: "BP-1006",
-      orderType: "delivery",
-      dispatchStatus: "packed",
-      deliveryAddress: "Flat 402, Greenview Residency, 6th Block Koramangala",
-      deliveryChannel: "direct",
-      tableCode: "DELIVERY",
-      tableName: "Delivery",
-      customerName: "Devika Menon",
-      customerPhone: "9945001122",
-      status: "ready",
-      paymentStatus: "paid",
-      paymentMethod: "upi",
-      createdAt: minsAgo(9),
-      items: [
-        { item: menuItems[1], qty: 2, note: "Separate sugar sachets" },
-        { item: menuItems[11], qty: 2, note: "" },
-      ],
-    },
-    {
-      outletId: "OUT-02",
-      orderNumber: "BP-1007",
-      orderType: "dine_in",
-      dispatchStatus: null,
-      deliveryAddress: "",
-      deliveryChannel: "direct",
-      tableCode: "IND-T01",
-      tableName: "Indiranagar T01",
-      customerName: "Sneha Iyer",
-      customerPhone: "9845112200",
-      status: "preparing",
-      paymentStatus: "unpaid",
-      paymentMethod: null,
-      createdAt: minsAgo(15),
-      items: [
-        { item: menuItems[0], qty: 2, note: "" },
-        { item: menuItems[12], qty: 1, note: "" },
-      ],
-    },
-  ];
-
-  let nextOrderItemId = 1;
+  const customers: CustomerProfile[] = [];
   const orders: OrderRecord[] = [];
   const petpoojaLogs: PetpoojaSyncLog[] = [];
-
-  seedOrdersDef.forEach((o, idx) => {
-    const orderId = idx + 1;
-    const subtotal = o.items.reduce((sum, l) => sum + l.item.price * l.qty, 0);
-    const cgst = Math.round(subtotal * 0.025 * 100) / 100;
-    const sgst = Math.round(subtotal * 0.025 * 100) / 100;
-    const svc = o.orderType === "dine_in" ? Math.round(subtotal * 0.05 * 100) / 100 : 0;
-    const total = Math.round(subtotal + cgst + sgst + svc);
-    const earned = Math.floor(total / 100) * 10;
-    const ppOrderId = `PP-ORD-${4901 + idx}`;
-    const ppKot = `KOT-${201 + idx}`;
-
-    const items = o.items.map((l) => ({
-      id: nextOrderItemId++,
-      orderId,
-      menuItemId: l.item.id,
-      itemName: l.item.name,
-      station: l.item.station,
-      unitPrice: l.item.price,
-      quantity: l.qty,
-      selectedCustomizations: [],
-      specialInstructions: l.note,
-      lineTotal: l.item.price * l.qty,
-    }));
-
-    const paymentEntries: PaymentEntry[] =
-      o.paymentStatus === "paid" && o.paymentMethod
-        ? [
-            {
-              id: `pay-${orderId}-1`,
-              method: o.paymentMethod === "cash" ? "cash" : "upi",
-              amount: total,
-              status: "success",
-              note: "Full settlement",
-              createdAt: o.createdAt,
-            },
-          ]
-        : [];
-
-    orders.push({
-      id: orderId,
-      outletId: o.outletId,
-      orderNumber: o.orderNumber,
-      orderType: o.orderType,
-      dispatchStatus: o.dispatchStatus,
-      deliveryAddress: o.deliveryAddress,
-      deliveryChannel: o.deliveryChannel,
-      tableCode: o.tableCode,
-      tableName: o.tableName,
-      customerName: o.customerName,
-      customerPhone: o.customerPhone,
-      status: o.status,
-      paymentStatus: o.paymentStatus,
-      paymentMethod: o.paymentMethod,
-      paidAmount: o.paymentStatus === "paid" ? total : 0,
-      refundedAmount: 0,
-      refundReason: null,
-      paymentEntries,
-      subtotal,
-      cgstAmount: cgst,
-      sgstAmount: sgst,
-      serviceChargeAmount: svc,
-      discountAmount: 0,
-      discountReason: null,
-      couponCode: null,
-      cancelReason: null,
-      totalAmount: total,
-      loyaltyPointsEarned: earned,
-      loyaltyPointsRedeemed: 0,
-      petpoojaSyncStatus: "synced",
-      petpoojaOrderId: ppOrderId,
-      petpoojaKotNumber: ppKot,
-      petpoojaSyncError: null,
-      createdAt: o.createdAt,
-      updatedAt: o.createdAt,
-      items,
-    });
-
-    petpoojaLogs.push({
-      id: idx + 1,
-      direction: "outbound",
-      action: "save_order",
-      orderNumber: o.orderNumber,
-      status: "success",
-      payloadJson: JSON.stringify({
-        orderNumber: o.orderNumber,
-        outletId: o.outletId,
-        tableNo: o.tableCode,
-        restaurantId: petpoojaRestaurantId,
-        total,
-      }),
-      responseJson: JSON.stringify({
-        success: "1",
-        petpoojaOrderId: ppOrderId,
-        kotNumber: ppKot,
-        message: "Order synced to Petpooja Desktop POS",
-      }),
-      createdAt: o.createdAt,
-    });
-  });
-
-  const waiterCalls: WaiterCallRecord[] = [
-    {
-      id: 1,
-      outletId: "OUT-01",
-      tableCode: "T03",
-      tableName: "Table 03",
-      requestType: "water",
-      note: "2 glasses of cold water please",
-      status: "open",
-      createdAt: minsAgo(2),
-      resolvedAt: null,
-    },
-  ];
-
-  const reservations: ReservationRecord[] = [
-    {
-      id: 1,
-      outletId: "OUT-01",
-      guestName: "Vikram Rao",
-      phone: "9845011223",
-      partySize: 4,
-      date: todayStr,
-      time: "19:30",
-      tableCode: "T09",
-      notes: "Birthday dessert candle on cheesecake",
-      status: "confirmed",
-      reminderSent: true,
-      createdAt: hoursAgo(3),
-    },
-    {
-      id: 2,
-      outletId: "OUT-01",
-      guestName: "Neha & Arjun",
-      phone: "9916022334",
-      partySize: 2,
-      date: todayStr,
-      time: "20:15",
-      tableCode: "T02",
-      notes: "Window table preferred",
-      status: "pending",
-      reminderSent: false,
-      createdAt: hoursAgo(1),
-    },
-  ];
-
-  const waitlist: WaitlistEntry[] = [
-    {
-      id: 1,
-      outletId: "OUT-01",
-      guestName: "Siddharth Jain",
-      phone: "9740055667",
-      partySize: 3,
-      estimatedWaitMins: 10,
-      status: "waiting",
-      tableCode: null,
-      createdAt: minsAgo(6),
-    },
-    {
-      id: 2,
-      outletId: "OUT-01",
-      guestName: "Tanvi Kulkarni",
-      phone: "9880123456",
-      partySize: 2,
-      estimatedWaitMins: 15,
-      status: "notified",
-      tableCode: null,
-      createdAt: minsAgo(12),
-    },
-  ];
-
-  const inventory: InventoryItem[] = [
-    {
-      id: 1,
-      outletId: "OUT-01",
-      name: "Single-Estate Arabica Beans",
-      sku: "ING-COF-01",
-      unit: "grams",
-      quantity: 4200,
-      minThreshold: 1500,
-      costPerUnit: 1.4,
-      supplierName: "Chikmagalur Roasters",
-      lastRestockedAt: hoursAgo(24),
-    },
-    {
-      id: 2,
-      outletId: "OUT-01",
-      name: "Whole Dairy Milk",
-      sku: "ING-MLK-01",
-      unit: "ml",
-      quantity: 3800,
-      minThreshold: 5000, // Intentionally low-stock alert for demo!
-      costPerUnit: 0.07,
-      supplierName: "Nandini Dairy Supply",
-      lastRestockedAt: hoursAgo(10),
-    },
-    {
-      id: 3,
-      outletId: "OUT-01",
-      name: "Barista Oat Milk",
-      sku: "ING-MLK-02",
-      unit: "ml",
-      quantity: 2400,
-      minThreshold: 1000,
-      costPerUnit: 0.28,
-      supplierName: "AltDairy Distributors",
-      lastRestockedAt: hoursAgo(48),
-    },
-    {
-      id: 4,
-      outletId: "OUT-01",
-      name: "Hass Avocado",
-      sku: "ING-PRO-01",
-      unit: "pcs",
-      quantity: 9,
-      minThreshold: 10, // Low stock alert
-      costPerUnit: 85,
-      supplierName: "FreshHarvest Organics",
-      lastRestockedAt: hoursAgo(18),
-    },
-    {
-      id: 5,
-      outletId: "OUT-01",
-      name: "House Sourdough Loaf Slices",
-      sku: "ING-BAK-01",
-      unit: "slices",
-      quantity: 34,
-      minThreshold: 15,
-      costPerUnit: 22,
-      supplierName: "Artisan Bakehouse",
-      lastRestockedAt: hoursAgo(6),
-    },
-    {
-      id: 6,
-      outletId: "OUT-01",
-      name: "Smoked Chicken Breast",
-      sku: "ING-MEAT-01",
-      unit: "grams",
-      quantity: 2200,
-      minThreshold: 800,
-      costPerUnit: 0.65,
-      supplierName: "Metro Cold Chain",
-      lastRestockedAt: hoursAgo(20),
-    },
-  ];
-
-  const recipes: RecipeMapping[] = [
-    {
-      menuItemId: 1,
-      menuItemName: "Velvet Flat White",
-      ingredients: [
-        { inventoryId: 1, inventoryName: "Single-Estate Arabica Beans", unit: "grams", qtyPerServing: 18 },
-        { inventoryId: 2, inventoryName: "Whole Dairy Milk", unit: "ml", qtyPerServing: 160 },
-      ],
-    },
-    {
-      menuItemId: 3,
-      menuItemName: "Salted Jaggery Latte",
-      ingredients: [
-        { inventoryId: 1, inventoryName: "Single-Estate Arabica Beans", unit: "grams", qtyPerServing: 18 },
-        { inventoryId: 2, inventoryName: "Whole Dairy Milk", unit: "ml", qtyPerServing: 200 },
-      ],
-    },
-    {
-      menuItemId: 7,
-      menuItemName: "Smashed Avocado & Dukkah Toast",
-      ingredients: [
-        { inventoryId: 4, inventoryName: "Hass Avocado", unit: "pcs", qtyPerServing: 1 },
-        { inventoryId: 5, inventoryName: "House Sourdough Loaf Slices", unit: "slices", qtyPerServing: 2 },
-      ],
-    },
-    {
-      menuItemId: 11,
-      menuItemName: "Smoked Chicken & Chipotle Panini",
-      ingredients: [
-        { inventoryId: 6, inventoryName: "Smoked Chicken Breast", unit: "grams", qtyPerServing: 120 },
-        { inventoryId: 5, inventoryName: "House Sourdough Loaf Slices", unit: "slices", qtyPerServing: 2 },
-      ],
-    },
-  ];
-
-  const stockMovements: StockMovement[] = [
-    {
-      id: 1,
-      outletId: "OUT-01",
-      inventoryId: 1,
-      itemName: "Single-Estate Arabica Beans",
-      type: "purchase",
-      delta: 5000,
-      reason: "Morning roastery batch #R-42",
-      staffName: "Aditi Joshi",
-      createdAt: hoursAgo(24),
-    },
-    {
-      id: 2,
-      outletId: "OUT-01",
-      inventoryId: 4,
-      itemName: "Hass Avocado",
-      type: "wastage",
-      delta: -2,
-      reason: "Overripe bruised batch",
-      staffName: "Chef Imran",
-      createdAt: hoursAgo(5),
-    },
-  ];
-
-  const coupons: CouponRecord[] = [
-    {
-      id: 1,
-      code: "WELCOME10",
-      description: "10% off on orders above ₹300",
-      discountType: "percent",
-      discountValue: 10,
-      minOrderAmount: 300,
-      isActive: true,
-      usageCount: 14,
-    },
-    {
-      id: 2,
-      code: "CAFE100",
-      description: "Flat ₹100 off on orders above ₹700",
-      discountType: "flat",
-      discountValue: 100,
-      minOrderAmount: 700,
-      isActive: true,
-      usageCount: 6,
-    },
-  ];
-
-  const campaigns: PromoCampaignLog[] = [
-    {
-      id: 1,
-      title: "Weekend Pour-Over Tasting",
-      message: "Show code WELCOME10 for 10% off your Saturday brunch at Roast & Ritual!",
-      channel: "whatsapp",
-      recipientCount: 2,
-      sentAt: hoursAgo(20),
-    },
-  ];
+  const waiterCalls: WaiterCallRecord[] = [];
+  const reservations: ReservationRecord[] = [];
+  const waitlist: WaitlistEntry[] = [];
+  const inventory: InventoryItem[] = [];
+  const recipes: RecipeMapping[] = [];
+  const stockMovements: StockMovement[] = [];
+  const coupons: CouponRecord[] = [];
+  const campaigns: PromoCampaignLog[] = [];
+  const activityLogs: ActivityLog[] = [];
+  const feedback: FeedbackRecord[] = [];
 
   const staff: StaffAccount[] = [
     {
@@ -1118,9 +581,9 @@ function createSeedState(): StoreState {
       password: process.env.ADMIN_PASSWORD || "admin123",
       role: "owner",
       assignedSection: "All Outlets",
-      isClockedIn: true,
-      lastClockInAt: hoursAgo(6),
-      totalShifts: 42,
+      isClockedIn: false,
+      lastClockInAt: null,
+      totalShifts: 0,
     },
     {
       id: 2,
@@ -1130,9 +593,9 @@ function createSeedState(): StoreState {
       password: "staff123",
       role: "manager",
       assignedSection: "Koramangala Floor",
-      isClockedIn: true,
-      lastClockInAt: hoursAgo(5),
-      totalShifts: 31,
+      isClockedIn: false,
+      lastClockInAt: null,
+      totalShifts: 0,
     },
     {
       id: 3,
@@ -1142,9 +605,9 @@ function createSeedState(): StoreState {
       password: "staff123",
       role: "cashier",
       assignedSection: "Billing Counter",
-      isClockedIn: true,
-      lastClockInAt: hoursAgo(5),
-      totalShifts: 28,
+      isClockedIn: false,
+      lastClockInAt: null,
+      totalShifts: 0,
     },
     {
       id: 4,
@@ -1153,10 +616,10 @@ function createSeedState(): StoreState {
       email: "waiter@beprompter.in",
       password: "staff123",
       role: "waiter",
-      assignedSection: "Window & Main Floor (T01-T06)",
-      isClockedIn: true,
-      lastClockInAt: hoursAgo(4),
-      totalShifts: 25,
+      assignedSection: "Window & Main Floor",
+      isClockedIn: false,
+      lastClockInAt: null,
+      totalShifts: 0,
     },
     {
       id: 5,
@@ -1166,9 +629,9 @@ function createSeedState(): StoreState {
       password: "staff123",
       role: "kitchen",
       assignedSection: "Hot Kitchen & Coffee Bar",
-      isClockedIn: true,
-      lastClockInAt: hoursAgo(6),
-      totalShifts: 36,
+      isClockedIn: false,
+      lastClockInAt: null,
+      totalShifts: 0,
     },
     {
       id: 6,
@@ -1179,54 +642,8 @@ function createSeedState(): StoreState {
       role: "reception",
       assignedSection: "Host Desk & Waitlist",
       isClockedIn: false,
-      lastClockInAt: hoursAgo(24),
-      totalShifts: 19,
-    },
-  ];
-
-  const activityLogs: ActivityLog[] = [
-    {
-      id: 1,
-      outletId: "OUT-01",
-      actorName: "Aditi Joshi",
-      actorRole: "manager",
-      action: "RESERVATION_CONFIRMED",
-      details: "Confirmed reservation for Vikram Rao (4 guests) at T09",
-      createdAt: hoursAgo(2),
-    },
-    {
-      id: 2,
-      outletId: "OUT-01",
-      actorName: "Rakesh Nair",
-      actorRole: "cashier",
-      action: "PAYMENT_SETTLED",
-      details: "Settled BP-1002 via CASH",
-      createdAt: hoursAgo(3),
-    },
-  ];
-
-  const feedback: FeedbackRecord[] = [
-    {
-      id: 1,
-      outletId: "OUT-01",
-      orderId: 1,
-      tableCode: "T01",
-      customerName: "Aarav Sharma",
-      customerPhone: "9876543210",
-      rating: 5,
-      comment: "Super smooth QR menu and the Flat White was spot on!",
-      createdAt: hoursAgo(3),
-    },
-    {
-      id: 2,
-      outletId: "OUT-01",
-      orderId: 2,
-      tableCode: "T04",
-      customerName: "Meera Nair",
-      customerPhone: "9811122334",
-      rating: 5,
-      comment: "Loved splitting the bill with friends right at the table.",
-      createdAt: hoursAgo(2),
+      lastClockInAt: null,
+      totalShifts: 0,
     },
   ];
 
@@ -1254,19 +671,19 @@ function createSeedState(): StoreState {
       table: tables.length + 1,
       category: categories.length + 1,
       menuItem: menuItems.length + 1,
-      order: orders.length + 1,
-      orderItem: nextOrderItemId,
-      waiterCall: waiterCalls.length + 1,
-      reservation: reservations.length + 1,
-      waitlist: waitlist.length + 1,
-      inventory: inventory.length + 1,
-      stockMovement: stockMovements.length + 1,
-      coupon: coupons.length + 1,
-      campaign: campaigns.length + 1,
+      order: 1,
+      orderItem: 1,
+      waiterCall: 1,
+      reservation: 1,
+      waitlist: 1,
+      inventory: 1,
+      stockMovement: 1,
+      coupon: 1,
+      campaign: 1,
       staff: staff.length + 1,
-      activity: activityLogs.length + 1,
-      feedback: feedback.length + 1,
-      log: petpoojaLogs.length + 1,
+      activity: 1,
+      feedback: 1,
+      log: 1,
     },
   };
 }
@@ -1767,18 +1184,29 @@ export function createOrder(input: {
   const orderType: OrderType = input.orderType || "dine_in";
   const outletId = input.outletId || "OUT-01";
 
-  let resolvedTableCode = "TAKEAWAY";
-  let resolvedTableName = "Takeaway";
+  let resolvedTableCode = "COUNTER";
+  let resolvedTableName = "No Table (Counter)";
   let resolvedOutletId = outletId;
+  let hasAssignedTable = false;
 
   if (orderType === "dine_in") {
-    const table = getTableByCode(input.tableCode || "");
-    if (!table) {
-      throw new Error(`Unknown table: ${input.tableCode}`);
+    const rawTable = (input.tableCode || "").trim().toUpperCase();
+    if (!rawTable || rawTable === "COUNTER" || rawTable === "EMPTY") {
+      resolvedTableCode = "COUNTER";
+      resolvedTableName = "No Table (Counter)";
+    } else {
+      const table = getTableByCode(rawTable);
+      if (!table) {
+        throw new Error(`Unknown table: ${input.tableCode}`);
+      }
+      resolvedTableCode = table.code;
+      resolvedTableName = table.name;
+      resolvedOutletId = table.outletId;
+      hasAssignedTable = true;
     }
-    resolvedTableCode = table.code;
-    resolvedTableName = table.name;
-    resolvedOutletId = table.outletId;
+  } else if (orderType === "takeaway") {
+    resolvedTableCode = "TAKEAWAY";
+    resolvedTableName = "Takeaway";
   } else if (orderType === "delivery") {
     resolvedTableCode = "DELIVERY";
     resolvedTableName =
@@ -1959,9 +1387,21 @@ export function createOrder(input: {
   // Auto-deduct inventory based on configured recipes
   deductInventoryForItems(resolvedOutletId, input.items);
 
-  if (orderType === "dine_in") {
+  if (orderType === "dine_in" && hasAssignedTable) {
     updateTableStatus(resolvedTableCode, "occupied", {
       guestName: customerName,
+    });
+    // Automatically notify waiter to serve water to the customer's table
+    store.waiterCalls.push({
+      id: store.nextIds.waiterCall++,
+      outletId: resolvedOutletId,
+      tableCode: resolvedTableCode,
+      tableName: resolvedTableName,
+      requestType: "water",
+      note: `Serve water to ${resolvedTableName} (New Order ${orderNumber})`,
+      status: "open",
+      createdAt: now,
+      resolvedAt: null,
     });
   }
 
@@ -2062,11 +1502,49 @@ export function updateOrderStatus(
   if (status === "cancelled" && cancelReason) {
     order.cancelReason = cancelReason;
   }
-  order.updatedAt = new Date().toISOString();
-  if (status === "served" && order.paymentStatus === "paid" && order.orderType === "dine_in") {
-    maybeReleaseTable(order.tableCode);
+  const now = new Date().toISOString();
+  order.updatedAt = now;
+
+  // Notify waiter when kitchen marks food ready
+  if (status === "ready") {
+    store.waiterCalls.push({
+      id: store.nextIds.waiterCall++,
+      outletId: order.outletId,
+      tableCode: order.tableCode,
+      tableName: order.tableName,
+      requestType: "assistance",
+      note: `Order ${order.orderNumber} is READY — Deliver to ${order.tableName}`,
+      status: "open",
+      createdAt: now,
+      resolvedAt: null,
+    });
   }
-  if (status === "cancelled" && order.orderType === "dine_in") {
+
+  if (status === "served") {
+    // Auto-resolve food-ready waiter alert on delivery
+    for (const call of store.waiterCalls) {
+      if (
+        call.status !== "resolved" &&
+        call.note.includes(order.orderNumber) &&
+        call.note.includes("READY")
+      ) {
+        call.status = "resolved";
+        call.resolvedAt = now;
+      }
+    }
+    if (
+      order.paymentStatus === "paid" &&
+      order.orderType === "dine_in" &&
+      order.tableCode !== "COUNTER"
+    ) {
+      maybeReleaseTable(order.tableCode);
+    }
+  }
+  if (
+    status === "cancelled" &&
+    order.orderType === "dine_in" &&
+    order.tableCode !== "COUNTER"
+  ) {
     maybeReleaseTable(order.tableCode);
   }
   persistStore(store);

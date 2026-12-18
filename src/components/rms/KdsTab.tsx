@@ -195,7 +195,7 @@ export function KdsTab({
                       onClick={() => handleStatus(order.id, "preparing")}
                       className="w-full rounded-xl bg-amber-700 py-2.5 text-xs font-bold text-white hover:bg-amber-800"
                     >
-                      Start Preparing
+                      Accept & Start Preparing
                     </button>
                   )}
                   {order.status === "preparing" && (
@@ -211,7 +211,7 @@ export function KdsTab({
                       onClick={() => handleStatus(order.id, "served")}
                       className="w-full rounded-xl bg-stone-900 py-2.5 text-xs font-bold text-white hover:bg-stone-800"
                     >
-                      Served / Handed Over
+                      Delivered to {order.tableCode}
                     </button>
                   )}
                 </div>

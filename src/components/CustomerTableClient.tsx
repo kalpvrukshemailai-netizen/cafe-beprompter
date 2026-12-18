@@ -27,6 +27,7 @@ import {
 import Link from "next/link";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { MenuImage } from "./MenuImage";
+import { QrScanner } from "./QrScanner";
 import type {
   CafeSettings,
   CustomerProfile,
@@ -121,6 +122,7 @@ export function CustomerTableClient({
   >("equal");
   const [checkoutSplitCount, setCheckoutSplitCount] = useState(2);
   const [checkoutCustomShare, setCheckoutCustomShare] = useState("");
+  const [checkoutQrOpen, setCheckoutQrOpen] = useState(false);
   const [placingOrder, setPlacingOrder] = useState(false);
 
   // Waiter call modal state
@@ -662,6 +664,23 @@ export function CustomerTableClient({
                     aria-label="Select table"
                     value={table.code}
                     onChange={(e) => {
+                      if (e.target.value === "COUNTER") {
+                        setTable({
+                          id: 0,
+                          outletId: "OUT-01",
+                          code: "COUNTER",
+                          name: "No Table (Keep Empty)",
+                          zone: "Counter / Dine-In",
+                          seats: 1,
+                          status: "available",
+                          seatedAt: null,
+                          guestName: null,
+                          partySize: null,
+                          assignedWaiter: null,
+                          mergedWithCode: null,
+                        });
+                        return;
+                      }
                       const next = allTables.find(
                         (t) => t.code === e.target.value
                       );
@@ -669,6 +688,9 @@ export function CustomerTableClient({
                     }}
                     className="rounded-full bg-amber-900 px-2.5 py-0.5 text-[11px] font-semibold text-amber-50 focus:outline-none"
                   >
+                    <option value="COUNTER" className="text-stone-900">
+                      No Table (Keep Empty)
+                    </option>
                     {allTables.map((t) => (
                       <option key={t.id} value={t.code} className="text-stone-900">
                         {t.name}
@@ -1679,29 +1701,100 @@ export function CustomerTableClient({
               />
             </div>
 
-            {allowTableSelect && allTables && allTables.length > 0 && (
-              <div className="mt-4 rounded-2xl border border-amber-200 bg-amber-50 p-3.5">
-                <label className="block text-[11px] font-bold uppercase tracking-wide text-amber-900">
-                  Select Your Table
+            {/* Table Number + QR Scanner + Keep Empty */}
+            <div className="mt-4 rounded-2xl border border-amber-200 bg-amber-50 p-3.5 space-y-2.5">
+              <div className="flex items-center justify-between gap-2">
+                <label className="text-[11px] font-bold uppercase tracking-wide text-amber-900">
+                  Table Number (Optional)
                 </label>
+                <div className="flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => setCheckoutQrOpen(true)}
+                    className="inline-flex items-center gap-1 rounded-lg bg-stone-900 px-2.5 py-1 text-[11px] font-bold text-white hover:bg-stone-800"
+                  >
+                    <QrCode className="h-3 w-3 text-amber-400" />
+                    Scan Table QR
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setTable({
+                        id: 0,
+                        outletId: "OUT-01",
+                        code: "COUNTER",
+                        name: "No Table (Keep Empty)",
+                        zone: "Counter / Dine-In",
+                        seats: 1,
+                        status: "available",
+                        seatedAt: null,
+                        guestName: null,
+                        partySize: null,
+                        assignedWaiter: null,
+                        mergedWithCode: null,
+                      })
+                    }
+                    className={`rounded-lg px-2.5 py-1 text-[11px] font-bold transition ${
+                      table.code === "COUNTER"
+                        ? "bg-amber-800 text-white"
+                        : "border border-amber-300 bg-white text-amber-900"
+                    }`}
+                  >
+                    Keep Empty
+                  </button>
+                </div>
+              </div>
+
+              {allTables && allTables.length > 0 ? (
                 <select
+                  aria-label="Table Number"
                   value={table.code}
                   onChange={(e) => {
+                    if (e.target.value === "COUNTER") {
+                      setTable({
+                        id: 0,
+                        outletId: "OUT-01",
+                        code: "COUNTER",
+                        name: "No Table (Keep Empty)",
+                        zone: "Counter / Dine-In",
+                        seats: 1,
+                        status: "available",
+                        seatedAt: null,
+                        guestName: null,
+                        partySize: null,
+                        assignedWaiter: null,
+                        mergedWithCode: null,
+                      });
+                      return;
+                    }
                     const next = allTables.find(
                       (t) => t.code === e.target.value
                     );
                     if (next) setTable(next);
                   }}
-                  className="mt-1.5 w-full rounded-xl border border-amber-300 bg-white px-3 py-2 text-xs font-semibold text-stone-900"
+                  className="w-full rounded-xl border border-amber-300 bg-white px-3 py-2 text-xs font-semibold text-stone-900"
                 >
+                  <option value="COUNTER">Keep Empty (No Table Number)</option>
                   {allTables.map((t) => (
                     <option key={t.id} value={t.code}>
                       {t.name} ({t.zone})
                     </option>
                   ))}
                 </select>
-              </div>
-            )}
+              ) : (
+                <div className="rounded-xl border border-amber-200 bg-white px-3 py-2 text-xs font-semibold text-stone-900">
+                  {table.code === "COUNTER"
+                    ? "Kept Empty (No Table Number)"
+                    : `${table.name} (${table.zone})`}
+                </div>
+              )}
+
+              <p className="text-[11px] text-amber-900/90">
+                {table.code === "COUNTER"
+                  ? "Order will be sent to the kitchen & POS without a table number."
+                  : `Order goes to Kitchen & POS. Waiter will be notified to serve water & food to ${table.name}.`}
+              </p>
+            </div>
 
             {/* Split Bill Option in Checkout */}
             <div className="mt-4 rounded-2xl border border-stone-200 bg-stone-50 p-3.5">
@@ -1997,6 +2090,55 @@ export function CustomerTableClient({
                   : "Simulate / Confirm UPI Payment Success"}
               </button>
             </div>
+          </div>
+        </div>
+      )}
+
+      {/* Checkout Inline QR Scanner Modal */}
+      {checkoutQrOpen && (
+        <div className="fixed inset-0 z-[60] flex items-center justify-center bg-black/65 p-4">
+          <div className="max-h-[90vh] w-full max-w-md overflow-y-auto rounded-3xl bg-white p-5 shadow-2xl">
+            <div className="mb-3 flex items-center justify-between">
+              <h3 className="text-sm font-bold text-stone-900">
+                Scan Table QR Code
+              </h3>
+              <button
+                type="button"
+                onClick={() => setCheckoutQrOpen(false)}
+                className="rounded-full bg-stone-100 p-1.5 text-stone-500"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+            <QrScanner
+              compact
+              tables={allTables || [table]}
+              onDetectedCode={(code) => {
+                const match = (allTables || []).find(
+                  (t) => t.code.toUpperCase() === code.toUpperCase()
+                );
+                if (match) {
+                  setTable(match);
+                  showToast(`Selected ${match.name}`);
+                } else if (code === "COUNTER") {
+                  setTable({
+                    id: 0,
+                    outletId: "OUT-01",
+                    code: "COUNTER",
+                    name: "No Table (Keep Empty)",
+                    zone: "Counter / Dine-In",
+                    seats: 1,
+                    status: "available",
+                    seatedAt: null,
+                    guestName: null,
+                    partySize: null,
+                    assignedWaiter: null,
+                    mergedWithCode: null,
+                  });
+                }
+                setCheckoutQrOpen(false);
+              }}
+            />
           </div>
         </div>
       )}

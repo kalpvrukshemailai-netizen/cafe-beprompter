@@ -703,7 +703,7 @@ export function PosOrdersTab({
                     onClick={() => handleOrderStatus(order.id, "preparing")}
                     className="flex-1 rounded-lg bg-amber-700 py-1.5 text-xs font-bold text-white"
                   >
-                    Preparing
+                    Accept & Prep
                   </button>
                 )}
                 {order.status === "preparing" && (
@@ -711,7 +711,7 @@ export function PosOrdersTab({
                     onClick={() => handleOrderStatus(order.id, "ready")}
                     className="flex-1 rounded-lg bg-sky-700 py-1.5 text-xs font-bold text-white"
                   >
-                    Ready
+                    Ready & Notify
                   </button>
                 )}
                 {order.status === "ready" && (
@@ -719,7 +719,7 @@ export function PosOrdersTab({
                     onClick={() => handleOrderStatus(order.id, "served")}
                     className="flex-1 rounded-lg bg-emerald-700 py-1.5 text-xs font-bold text-white"
                   >
-                    Served
+                    Deliver to Table
                   </button>
                 )}
                 {order.status === "served" && (

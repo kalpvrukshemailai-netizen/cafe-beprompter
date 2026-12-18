@@ -84,6 +84,12 @@ export async function POST(req: NextRequest) {
       orderId: created.id,
       orderNumber: created.orderNumber,
     });
+    if (created.tableCode && created.tableCode !== "COUNTER" && created.tableCode !== "TAKEAWAY" && created.tableCode !== "DELIVERY") {
+      publishRealtime("waiter_call_created", created.tableCode, {
+        requestType: "water",
+        orderNumber: created.orderNumber,
+      });
+    }
     publishRealtime("inventory_updated", undefined, { orderId: created.id });
 
     const syncedOrder = await pushOrderToPetpooja(created);

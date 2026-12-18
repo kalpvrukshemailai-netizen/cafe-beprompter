@@ -15,6 +15,8 @@ import type { TableInfo } from "@/lib/types";
 
 interface QrScannerProps {
   tables: TableInfo[];
+  onDetectedCode?: (tableCode: string) => void;
+  compact?: boolean;
 }
 
 function extractTableCode(rawText: string, validCodes: string[]): string | null {
@@ -37,7 +39,11 @@ function extractTableCode(rawText: string, validCodes: string[]): string | null 
   return null;
 }
 
-export function QrScanner({ tables }: QrScannerProps) {
+export function QrScanner({
+  tables,
+  onDetectedCode,
+  compact = false,
+}: QrScannerProps) {
   const router = useRouter();
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -65,7 +71,11 @@ export function QrScanner({ tables }: QrScannerProps) {
       if (code) {
         setDetected(code);
         stopCamera();
-        router.push(`/t/${encodeURIComponent(code)}`);
+        if (onDetectedCode) {
+          onDetectedCode(code);
+        } else {
+          router.push(`/t/${encodeURIComponent(code)}`);
+        }
         return true;
       }
 
@@ -77,7 +87,11 @@ export function QrScanner({ tables }: QrScannerProps) {
       ) {
         setDetected("Menu");
         stopCamera();
-        router.push("/menu");
+        if (onDetectedCode) {
+          onDetectedCode("COUNTER");
+        } else {
+          router.push("/menu");
+        }
         return true;
       }
 
@@ -86,7 +100,7 @@ export function QrScanner({ tables }: QrScannerProps) {
       );
       return false;
     },
-    [router, stopCamera, validCodes]
+    [onDetectedCode, router, stopCamera, validCodes]
   );
 
   const startCamera = useCallback(async () => {
@@ -207,12 +221,25 @@ export function QrScanner({ tables }: QrScannerProps) {
   const handleManualGo = (e: React.FormEvent) => {
     e.preventDefault();
     if (!manualCode.trim()) return;
-    const resolved = extractTableCode(manualCode, validCodes) || manualCode.trim().toUpperCase();
-    router.push(`/t/${encodeURIComponent(resolved)}`);
+    const resolved =
+      extractTableCode(manualCode, validCodes) ||
+      manualCode.trim().toUpperCase();
+    if (onDetectedCode) {
+      stopCamera();
+      onDetectedCode(resolved);
+    } else {
+      router.push(`/t/${encodeURIComponent(resolved)}`);
+    }
   };
 
   return (
-    <div className="rounded-2xl border border-stone-200 bg-white p-4 shadow-sm sm:rounded-3xl sm:p-6">
+    <div
+      className={
+        compact
+          ? "space-y-3"
+          : "rounded-2xl border border-stone-200 bg-white p-4 shadow-sm sm:rounded-3xl sm:p-6"
+      }
+    >
       <div className="flex flex-col gap-3 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between">
         <div>
           <span className="inline-flex items-center gap-1.5 rounded-full bg-amber-100 px-3 py-1 text-[11px] font-bold text-amber-900 sm:text-xs">
@@ -326,7 +353,14 @@ export function QrScanner({ tables }: QrScannerProps) {
             <button
               key={t.id}
               type="button"
-              onClick={() => router.push(`/t/${t.code}`)}
+              onClick={() => {
+                if (onDetectedCode) {
+                  stopCamera();
+                  onDetectedCode(t.code);
+                } else {
+                  router.push(`/t/${t.code}`);
+                }
+              }}
               className="rounded-lg border border-stone-200 bg-stone-50 px-2 py-1.5 text-center text-[11px] font-bold text-stone-700 transition hover:border-amber-700 hover:bg-amber-50 hover:text-amber-900 active:scale-95 sm:px-2.5 sm:py-1"
             >
               {t.code}

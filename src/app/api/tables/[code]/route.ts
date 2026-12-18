@@ -18,7 +18,24 @@ export async function GET(
   context: { params: Promise<{ code: string }> }
 ) {
   const { code } = await context.params;
-  const table = getTableByCode(code);
+  const upper = code.toUpperCase();
+  const table =
+    upper === "COUNTER"
+      ? {
+          id: 0,
+          outletId: "OUT-01",
+          code: "COUNTER",
+          name: "No Table (Keep Empty)",
+          zone: "Counter / Dine-In",
+          seats: 1,
+          status: "available" as const,
+          seatedAt: null,
+          guestName: null,
+          partySize: null,
+          assignedWaiter: null,
+          mergedWithCode: null,
+        }
+      : getTableByCode(code);
   if (!table) {
     return NextResponse.json({ error: "Table not found" }, { status: 404 });
   }

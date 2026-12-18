@@ -7,25 +7,40 @@ import {
   getTables,
   getWaiterCalls,
 } from "@/lib/db";
+import type { TableInfo } from "@/lib/types";
 
 export const dynamic = "force-dynamic";
 
 export default function MenuPage() {
   const tables = getTables();
-  const defaultTable = tables[0];
+  const emptyTable: TableInfo = {
+    id: 0,
+    outletId: "OUT-01",
+    code: "COUNTER",
+    name: "No Table (Keep Empty)",
+    zone: "Counter / Dine-In",
+    seats: 1,
+    status: "available",
+    seatedAt: null,
+    guestName: null,
+    partySize: null,
+    assignedWaiter: null,
+    mergedWithCode: null,
+  };
+
   const categories = getCategories();
   const items = getMenuItems();
-  const orders = getOrders({ tableCode: defaultTable.code }).filter(
+  const orders = getOrders({ tableCode: "COUNTER" }).filter(
     (o) => o.status !== "cancelled"
   );
   const waiterCalls = getWaiterCalls(true).filter(
-    (w) => w.tableCode.toUpperCase() === defaultTable.code.toUpperCase()
+    (w) => w.tableCode === "COUNTER"
   );
   const settings = getSettings();
 
   return (
     <CustomerTableClient
-      initialTable={defaultTable}
+      initialTable={emptyTable}
       allTables={tables}
       allowTableSelect={true}
       initialCategories={categories}
