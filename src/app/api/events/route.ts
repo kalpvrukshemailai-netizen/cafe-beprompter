@@ -5,6 +5,7 @@ export const dynamic = "force-dynamic";
 
 export async function GET(req: NextRequest) {
   const tableFilter = req.nextUrl.searchParams.get("tableCode")?.toUpperCase();
+  const includeQueue = req.nextUrl.searchParams.get("includeQueue") === "1";
   const encoder = new TextEncoder();
 
   let cleanup: (() => void) | null = null;
@@ -24,10 +25,13 @@ export async function GET(req: NextRequest) {
       send({ type: "connected", timestamp: new Date().toISOString() });
 
       const unsubscribe = subscribeRealtime((event) => {
+        const isQueueEvent =
+          event.type === "order_created" || event.type === "order_updated";
         if (
           tableFilter &&
           event.tableCode &&
-          event.tableCode.toUpperCase() !== tableFilter
+          event.tableCode.toUpperCase() !== tableFilter &&
+          !(includeQueue && isQueueEvent)
         ) {
           return;
         }

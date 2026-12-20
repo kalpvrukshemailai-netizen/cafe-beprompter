@@ -388,7 +388,13 @@ export function DashboardClient({
         // ignore
       }
     };
-    return () => es.close();
+    const poll = setInterval(() => {
+      void refreshAll(outletId);
+    }, 5000);
+    return () => {
+      es.close();
+      clearInterval(poll);
+    };
   }, [refreshAll, outletId]);
 
   const handleToggleItem = async (item: MenuItem) => {
@@ -669,6 +675,7 @@ export function DashboardClient({
         {tab === "kds" && (
           <KdsTab
             orders={orders}
+            menuItems={menu}
             onRefresh={() => refreshAll(outletId)}
             onNotify={notify}
           />

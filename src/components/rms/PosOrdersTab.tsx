@@ -4,6 +4,7 @@ import {
   Bell,
   CheckCircle2,
   ChefHat,
+  Clock,
   Edit3,
   Plus,
   RefreshCw,
@@ -11,7 +12,8 @@ import {
   Truck,
   XCircle,
 } from "lucide-react";
-import { useState } from "react";
+import { useMemo, useState } from "react";
+import { computeKitchenQueue } from "@/lib/queue";
 import type {
   MenuItem,
   OrderRecord,
@@ -70,6 +72,10 @@ export function PosOrdersTab({
   const [editDiscountReason, setEditDiscountReason] = useState("");
 
   const openCalls = waiterCalls.filter((w) => w.status !== "resolved");
+  const queueSnapshot = useMemo(
+    () => computeKitchenQueue(orders, menu),
+    [orders, menu]
+  );
 
   const visibleOrders = orders.filter((o) => {
     if (typeFilter !== "all" && o.orderType !== typeFilter) return false;
@@ -313,7 +319,7 @@ export function PosOrdersTab({
                       : "border border-stone-200 bg-stone-50 text-stone-700"
                   }`}
                 >
-                  {t.label}
+                  {t.id === "takeaway" ? "Parcel / Takeaway" : t.label}
                 </button>
               ))}
             </div>
@@ -598,7 +604,9 @@ export function PosOrdersTab({
 
       {/* Order Cards Grid */}
       <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-3">
-        {visibleOrders.map((order) => (
+        {visibleOrders.map((order) => {
+          const qInfo = queueSnapshot.byOrderId[order.id];
+          return (
           <div
             key={order.id}
             className="flex flex-col justify-between rounded-2xl border border-stone-200 bg-white p-4 shadow-xs"
@@ -607,14 +615,27 @@ export function PosOrdersTab({
               <div className="flex items-start justify-between gap-2">
                 <div>
                   <div className="flex flex-wrap items-center gap-1.5">
+                    {qInfo && (
+                      <span className="rounded-lg bg-amber-900 px-2 py-0.5 text-xs font-extrabold text-white">
+                        #{qInfo.queueNumber}
+                      </span>
+                    )}
                     <span className="rounded-lg bg-stone-900 px-2 py-0.5 text-xs font-bold text-white">
                       {order.tableCode}
                     </span>
                     <span className="text-sm font-extrabold text-stone-900">
                       {order.orderNumber}
                     </span>
-                    <span className="rounded-md bg-amber-100 px-1.5 py-0.5 text-[10px] font-bold uppercase text-amber-900">
-                      {order.orderType.replace("_", " ")}
+                    <span
+                      className={`rounded-md px-1.5 py-0.5 text-[10px] font-bold uppercase ${
+                        order.orderType === "takeaway"
+                          ? "bg-indigo-100 text-indigo-800"
+                          : "bg-amber-100 text-amber-900"
+                      }`}
+                    >
+                      {order.orderType === "takeaway"
+                        ? "Parcel"
+                        : order.orderType.replace("_", " ")}
                     </span>
                   </div>
                   <p className="mt-1 text-xs text-stone-500">
@@ -623,6 +644,11 @@ export function PosOrdersTab({
                       hour: "2-digit",
                       minute: "2-digit",
                     })}
+                    {qInfo && (
+                      <span className="ml-1.5 inline-flex items-center gap-0.5 font-semibold text-amber-900">
+                        • <Clock className="inline h-3 w-3" /> ~{qInfo.estimatedWaitMins}m
+                      </span>
+                    )}
                   </p>
                   {order.deliveryAddress && (
                     <p className="mt-0.5 text-[11px] text-sky-800">
@@ -780,7 +806,8 @@ export function PosOrdersTab({
               )}
             </div>
           </div>
-        ))}
+          );
+        })}
       </div>
 
       {/* Edit Open Order Modal */}

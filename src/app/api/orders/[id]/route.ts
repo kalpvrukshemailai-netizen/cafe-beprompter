@@ -39,6 +39,8 @@ export async function PATCH(
     const body = (await req.json()) as {
       status?: OrderStatus;
       cancelReason?: string;
+      customerCancel?: boolean;
+      orderNumber?: string;
       dispatchStatus?: DispatchStatus;
       paymentAction?:
         | "initiate_upi"
@@ -66,8 +68,17 @@ export async function PATCH(
 
     const session = await getAdminSession();
 
+    const isAllowedCustomerCancel =
+      !session &&
+      body.status === "cancelled" &&
+      body.customerCancel === true &&
+      typeof body.orderNumber === "string" &&
+      body.orderNumber.trim().toUpperCase() ===
+        existing.orderNumber.toUpperCase() &&
+      existing.status === "new";
+
     const requiresStaff =
-      Boolean(body.status) ||
+      (Boolean(body.status) && !isAllowedCustomerCancel) ||
       Boolean(body.dispatchStatus) ||
       Boolean(body.editOrder) ||
       body.paymentAction === "refund" ||
@@ -81,7 +92,7 @@ export async function PATCH(
       );
     }
 
-    // Controlled cancellations, discounts & refunds require manager/owner/cashier
+    // Controlled cancellations, discounts & refunds require manager/owner/cashier (or kitchen cancelling unstarted order)
     if (
       session &&
       (body.status === "cancelled" ||

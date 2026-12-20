@@ -8,6 +8,7 @@ import {
   getTables,
   getWaiterCalls,
 } from "@/lib/db";
+import { computeKitchenQueue, toCustomerQueueSummary } from "@/lib/queue";
 import type { TableInfo } from "@/lib/types";
 
 export const dynamic = "force-dynamic";
@@ -39,6 +40,9 @@ export default async function MenuPage() {
     (w) => w.tableCode === "COUNTER"
   );
   const settings = getSettings();
+  const queueSummary = toCustomerQueueSummary(
+    computeKitchenQueue(getOrders({ outletId: "OUT-01" }), items)
+  );
 
   return (
     <CustomerTableClient
@@ -50,6 +54,7 @@ export default async function MenuPage() {
       initialOrders={orders}
       initialWaiterCalls={waiterCalls}
       initialSettings={settings}
+      initialQueueSummary={queueSummary}
     />
   );
 }

@@ -3,6 +3,7 @@ import { getAdminSession } from "@/lib/auth";
 import {
   ensureStoreReady,
   flushStoreToSupabase,
+  getMenuItems,
   getOrders,
   getSettings,
   getTableByCode,
@@ -11,6 +12,7 @@ import {
   updateTableStatus,
 } from "@/lib/db";
 import { publishRealtime } from "@/lib/events";
+import { computeKitchenQueue } from "@/lib/queue";
 import type { TableStatus } from "@/lib/types";
 
 export const dynamic = "force-dynamic";
@@ -49,7 +51,55 @@ export async function GET(
     (w) => w.tableCode.toUpperCase() === table.code.toUpperCase()
   );
   const settings = getSettings();
-  return NextResponse.json({ table, orders, waiterCalls, settings });
+  const outletOrders = getOrders({ outletId: table.outletId });
+  const queue = computeKitchenQueue(
+    outletOrders,
+    getMenuItems(table.outletId)
+  );
+  const positionsByOrderId: Record<
+    number,
+    {
+      queueNumber: number;
+      totalInLine: number;
+      ordersAhead: number;
+      basePrepMins: number;
+      estimatedWaitMins: number;
+      estimatedReadyAt: string;
+      elapsedMins: number;
+      isSingleDish: boolean;
+      primaryBatchDish: string;
+      primaryBatchOrderCount: number;
+      queueReason: string;
+    }
+  > = {};
+  for (const q of queue.queuedOrders) {
+    positionsByOrderId[q.order.id] = {
+      queueNumber: q.queueNumber,
+      totalInLine: q.totalInLine,
+      ordersAhead: q.ordersAhead,
+      basePrepMins: q.basePrepMins,
+      estimatedWaitMins: q.estimatedWaitMins,
+      estimatedReadyAt: q.estimatedReadyAt,
+      elapsedMins: q.elapsedMins,
+      isSingleDish: q.isSingleDish,
+      primaryBatchDish: q.primaryBatchDish,
+      primaryBatchOrderCount: q.primaryBatchOrderCount,
+      queueReason: q.queueReason,
+    };
+  }
+  return NextResponse.json({
+    table,
+    orders,
+    waiterCalls,
+    settings,
+    queueSummary: {
+      totalInLine: queue.totalInLine,
+      totalDishUnits: queue.totalDishUnits,
+      avgWaitMins: queue.avgWaitMins,
+      readyCount: queue.readyCount,
+      positionsByOrderId,
+    },
+  });
 }
 
 export async function PATCH(

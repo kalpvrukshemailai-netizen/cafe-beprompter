@@ -3,24 +3,32 @@
 import Link from "next/link";
 import { useCallback, useEffect, useState } from "react";
 import { KdsTab } from "@/components/rms/KdsTab";
-import type { OrderRecord } from "@/lib/types";
+import type { MenuItem, OrderRecord } from "@/lib/types";
 
 export function StandaloneKdsClient({
   outletId,
   initialOrders,
+  initialMenu = [],
 }: {
   outletId: string;
   initialOrders: OrderRecord[];
+  initialMenu?: MenuItem[];
 }) {
   const [orders, setOrders] = useState<OrderRecord[]>(initialOrders);
+  const [menuItems, setMenuItems] = useState<MenuItem[]>(initialMenu);
   const [toast, setToast] = useState<string | null>(null);
 
   const refresh = useCallback(async () => {
-    const res = await fetch(
-      `/api/orders?outletId=${encodeURIComponent(outletId)}`,
-      { cache: "no-store" }
-    );
-    if (res.ok) setOrders((await res.json()).orders);
+    const [ordersRes, menuRes] = await Promise.all([
+      fetch(`/api/orders?outletId=${encodeURIComponent(outletId)}`, {
+        cache: "no-store",
+      }),
+      fetch(`/api/menu?outletId=${encodeURIComponent(outletId)}`, {
+        cache: "no-store",
+      }),
+    ]);
+    if (ordersRes.ok) setOrders((await ordersRes.json()).orders);
+    if (menuRes.ok) setMenuItems((await menuRes.json()).items);
   }, [outletId]);
 
   useEffect(() => {
@@ -33,7 +41,13 @@ export function StandaloneKdsClient({
         // ignore
       }
     };
-    return () => es.close();
+    const poll = setInterval(() => {
+      void refresh();
+    }, 5000);
+    return () => {
+      es.close();
+      clearInterval(poll);
+    };
   }, [refresh]);
 
   return (
@@ -41,7 +55,7 @@ export function StandaloneKdsClient({
       <div className="mx-auto max-w-7xl space-y-4">
         <div className="flex items-center justify-between">
           <span className="text-xs font-bold uppercase tracking-wider text-stone-500">
-            BePrompter KDS • Outlet {outletId}
+            BePrompter Cook Dashboard • Outlet {outletId}
           </span>
           <Link
             href="/dashboard?tab=kds"
@@ -57,6 +71,7 @@ export function StandaloneKdsClient({
         )}
         <KdsTab
           orders={orders}
+          menuItems={menuItems}
           onRefresh={refresh}
           onNotify={(m) => {
             setToast(m);

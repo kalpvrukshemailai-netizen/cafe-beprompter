@@ -12,6 +12,7 @@ import {
   Gift,
   HandPlatter,
   Minus,
+  Package,
   Plus,
   QrCode,
   Receipt,
@@ -19,15 +20,18 @@ import {
   ShoppingBag,
   Sparkles,
   Star,
+  Timer,
   Users,
   Utensils,
   Wallet,
   X,
+  XCircle,
 } from "lucide-react";
 import Link from "next/link";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { MenuImage } from "./MenuImage";
 import { QrScanner } from "./QrScanner";
+import type { CustomerQueueSummary } from "@/lib/queue";
 import type {
   CafeSettings,
   CustomerProfile,
@@ -59,7 +63,10 @@ interface CustomerTableClientProps {
   initialOrders: OrderRecord[];
   initialWaiterCalls: WaiterCallRecord[];
   initialSettings: CafeSettings;
+  initialQueueSummary?: CustomerQueueSummary;
 }
+
+const TRACKED_ORDERS_KEY = "beprompter_my_order_ids";
 
 const ORDER_STEPS: { key: OrderRecord["status"]; label: string }[] = [
   { key: "new", label: "Received" },
@@ -77,6 +84,7 @@ export function CustomerTableClient({
   initialOrders,
   initialWaiterCalls,
   initialSettings,
+  initialQueueSummary,
 }: CustomerTableClientProps) {
   const [table, setTable] = useState<TableInfo>(initialTable);
   const [categories] = useState<MenuCategory[]>(initialCategories);
@@ -85,6 +93,20 @@ export function CustomerTableClient({
   const [waiterCalls, setWaiterCalls] =
     useState<WaiterCallRecord[]>(initialWaiterCalls);
   const [settings, setSettings] = useState<CafeSettings>(initialSettings);
+  const [queueSummary, setQueueSummary] = useState<CustomerQueueSummary>(
+    initialQueueSummary || {
+      totalInLine: 0,
+      totalDishUnits: 0,
+      avgWaitMins: 0,
+      readyCount: 0,
+      positionsByOrderId: {},
+    }
+  );
+  const trackedIdsRef = useRef<number[]>([]);
+  const [orderMode, setOrderMode] = useState<"dine_in" | "takeaway">("dine_in");
+  const [cancellingOrderId, setCancellingOrderId] = useState<number | null>(
+    null
+  );
 
   const [activeTab, setActiveTab] = useState<"menu" | "orders" | "loyalty">(
     "menu"
@@ -166,18 +188,53 @@ export function CustomerTableClient({
 
   const refreshTableState = useCallback(async () => {
     try {
-      const [tableRes, menuRes] = await Promise.all([
+      const trackedQuery =
+        trackedIdsRef.current.length > 0
+          ? `&orderIds=${encodeURIComponent(trackedIdsRef.current.join(","))}`
+          : "";
+      const [tableRes, menuRes, queueRes] = await Promise.all([
         fetch(`/api/tables/${encodeURIComponent(table.code)}`, {
           cache: "no-store",
         }),
         fetch("/api/menu", { cache: "no-store" }),
+        fetch(
+          `/api/queue?outletId=${encodeURIComponent(table.outletId || "OUT-01")}${trackedQuery}`,
+          { cache: "no-store" }
+        ),
       ]);
+
+      let mergedOrders: OrderRecord[] = [];
       if (tableRes.ok) {
         const data = await tableRes.json();
         setTable(data.table);
-        setOrders(data.orders);
+        mergedOrders = data.orders || [];
         setWaiterCalls(data.waiterCalls);
         setSettings(data.settings);
+        if (data.queueSummary) {
+          setQueueSummary(data.queueSummary);
+        }
+      }
+      if (queueRes.ok) {
+        const qData = await queueRes.json();
+        setQueueSummary({
+          totalInLine: qData.totalInLine ?? 0,
+          totalDishUnits: qData.totalDishUnits ?? 0,
+          avgWaitMins: qData.avgWaitMins ?? 0,
+          readyCount: qData.readyCount ?? 0,
+          positionsByOrderId: qData.positionsByOrderId || {},
+        });
+        if (Array.isArray(qData.trackedOrders) && qData.trackedOrders.length > 0) {
+          const byId = new Map<number, OrderRecord>();
+          for (const o of mergedOrders) byId.set(o.id, o);
+          for (const o of qData.trackedOrders as OrderRecord[]) byId.set(o.id, o);
+          mergedOrders = Array.from(byId.values()).sort(
+            (a, b) =>
+              new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()
+          );
+        }
+      }
+      if (tableRes.ok || queueRes.ok) {
+        setOrders(mergedOrders);
       }
       if (menuRes.ok) {
         const menuData = await menuRes.json();
@@ -186,12 +243,29 @@ export function CustomerTableClient({
     } catch {
       // ignore transient network errors
     }
-  }, [table.code]);
+  }, [table.code, table.outletId]);
 
-  // Real-time SSE listener scoped to this table
+  useEffect(() => {
+    try {
+      const raw = window.localStorage.getItem(TRACKED_ORDERS_KEY);
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (Array.isArray(parsed)) {
+          trackedIdsRef.current = parsed.filter(
+            (n): n is number => typeof n === "number" && Number.isFinite(n)
+          );
+        }
+      }
+    } catch {
+      // ignore storage errors
+    }
+    void refreshTableState();
+  }, [refreshTableState]);
+
+  // Real-time SSE listener scoped to this table + global queue updates + 5s poll fallback
   useEffect(() => {
     const es = new EventSource(
-      `/api/events?tableCode=${encodeURIComponent(table.code)}`
+      `/api/events?tableCode=${encodeURIComponent(table.code)}&includeQueue=1`
     );
     es.onopen = () => setSseConnected(true);
     es.onerror = () => setSseConnected(false);
@@ -205,7 +279,13 @@ export function CustomerTableClient({
         // ignore
       }
     };
-    return () => es.close();
+    const poll = setInterval(() => {
+      void refreshTableState();
+    }, 5000);
+    return () => {
+      es.close();
+      clearInterval(poll);
+    };
   }, [table.code, refreshTableState]);
 
   // Lookup loyalty points when 10-digit phone is entered
@@ -363,7 +443,9 @@ export function CustomerTableClient({
   const cartGst =
     Math.round(taxableCart * (settings.gstRate / 100) * 100) / 100;
   const cartSvc =
-    Math.round(taxableCart * (settings.serviceChargeRate / 100) * 100) / 100;
+    orderMode === "dine_in"
+      ? Math.round(taxableCart * (settings.serviceChargeRate / 100) * 100) / 100
+      : 0;
   const cartGrandTotal = Math.round(taxableCart + cartGst + cartSvc);
   const checkoutShareAmount = !checkoutSplitEnabled
     ? cartGrandTotal
@@ -379,7 +461,9 @@ export function CustomerTableClient({
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          tableCode: table.code,
+          outletId: table.outletId || "OUT-01",
+          orderType: orderMode,
+          tableCode: orderMode === "dine_in" ? table.code : undefined,
           customerName: customerName.trim() || "Guest",
           customerPhone: customerPhone.trim(),
           redeemPoints: redeemablePts,
@@ -397,6 +481,20 @@ export function CustomerTableClient({
       if (!res.ok) {
         showToast(data.error || "Could not place order");
         return;
+      }
+      if (data.order?.id) {
+        const nextIds = Array.from(
+          new Set([Number(data.order.id), ...trackedIdsRef.current])
+        ).slice(0, 20);
+        trackedIdsRef.current = nextIds;
+        try {
+          window.localStorage.setItem(
+            TRACKED_ORDERS_KEY,
+            JSON.stringify(nextIds)
+          );
+        } catch {
+          // ignore
+        }
       }
       const actualOrderTotal = Number(data.order.totalAmount || cartGrandTotal);
       const shareToPay = !checkoutSplitEnabled
@@ -490,8 +588,37 @@ export function CustomerTableClient({
     }
   };
 
+  const handleCancelOrder = async (order: OrderRecord) => {
+    if (order.status !== "new" || cancellingOrderId) return;
+    setCancellingOrderId(order.id);
+    try {
+      const res = await fetch(`/api/orders/${order.id}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          status: "cancelled",
+          customerCancel: true,
+          orderNumber: order.orderNumber,
+          cancelReason: "Cancelled by customer",
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        showToast(data.error || "Could not cancel order");
+        return;
+      }
+      await refreshTableState();
+      showToast(`Order ${order.orderNumber} cancelled. Kitchen queue updated!`);
+    } finally {
+      setCancellingOrderId(null);
+    }
+  };
+
   const unpaidOrders = orders.filter(
-    (o) => o.paymentStatus !== "paid" && o.paymentStatus !== "refunded"
+    (o) =>
+      o.status !== "cancelled" &&
+      o.paymentStatus !== "paid" &&
+      o.paymentStatus !== "refunded"
   );
   const unpaidTotal = unpaidOrders.reduce(
     (s, o) => s + Math.max(0, o.totalAmount - o.paidAmount),
@@ -761,6 +888,49 @@ export function CustomerTableClient({
             </div>
           )}
 
+          {/* Live Kitchen Queue & Service Mode Strip */}
+          <div className="mt-2.5 flex items-center justify-between gap-2 rounded-xl border border-stone-200 bg-white px-3 py-2 text-[11px]">
+            <div className="flex items-center gap-1.5 text-stone-700">
+              <Timer className="h-3.5 w-3.5 text-amber-800" />
+              <span>
+                In Line:{" "}
+                <strong className="text-stone-900">
+                  {queueSummary.totalInLine}
+                </strong>{" "}
+                • Wait:{" "}
+                <strong className="text-amber-900">
+                  {queueSummary.totalInLine > 0
+                    ? `~${queueSummary.avgWaitMins}m`
+                    : "No wait"}
+                </strong>
+              </span>
+            </div>
+            <div className="flex rounded-lg bg-stone-100 p-0.5 text-[10px] font-bold">
+              <button
+                type="button"
+                onClick={() => setOrderMode("dine_in")}
+                className={`rounded-md px-2 py-0.5 transition ${
+                  orderMode === "dine_in"
+                    ? "bg-stone-900 text-white"
+                    : "text-stone-600"
+                }`}
+              >
+                Dine-In
+              </button>
+              <button
+                type="button"
+                onClick={() => setOrderMode("takeaway")}
+                className={`rounded-md px-2 py-0.5 transition ${
+                  orderMode === "takeaway"
+                    ? "bg-indigo-700 text-white"
+                    : "text-stone-600"
+                }`}
+              >
+                Parcel
+              </button>
+            </div>
+          </div>
+
           {/* Primary Navigation Tabs */}
           <div className="mt-3 grid grid-cols-3 gap-1 rounded-2xl bg-stone-200/70 p-1">
             <button
@@ -1018,6 +1188,29 @@ export function CustomerTableClient({
               </div>
             ) : (
               <>
+                {/* Live Kitchen Line Banner */}
+                <section className="rounded-2xl border border-amber-200 bg-amber-50 p-3.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-2">
+                      <Timer className="h-4 w-4 text-amber-800" />
+                      <div>
+                        <p className="text-xs font-extrabold text-stone-900">
+                          Kitchen Queue: {queueSummary.totalInLine} Order
+                          {queueSummary.totalInLine === 1 ? "" : "s"} in Line
+                        </p>
+                        <p className="text-[11px] text-amber-900/90">
+                          {queueSummary.totalInLine > 0
+                            ? `Avg preparation time ~${queueSummary.avgWaitMins} mins • Updates live`
+                            : "Kitchen is clear — your order starts right away"}
+                        </p>
+                      </div>
+                    </div>
+                    <span className="rounded-full bg-white px-2.5 py-1 text-[10px] font-bold text-amber-900 border border-amber-200">
+                      {queueSummary.totalDishUnits} dishes cooking
+                    </span>
+                  </div>
+                </section>
+
                 {/* Consolidated Bill & Payment Card */}
                 <section className="rounded-2xl border border-stone-200 bg-white p-4 shadow-xs">
                   <div className="flex items-center justify-between">
@@ -1219,29 +1412,61 @@ export function CustomerTableClient({
                   )}
                 </section>
 
-                {/* Individual Order Cards with Live Kitchen Tracking */}
+                {/* Individual Order Cards with Live Kitchen Queue & ETA Tracking */}
                 {orders.map((order) => {
                   const activeStepIdx = ORDER_STEPS.findIndex(
                     (s) => s.key === order.status
                   );
+                  const qPos = queueSummary.positionsByOrderId[order.id];
+                  const isCancelled = order.status === "cancelled";
+                  const isParcel =
+                    order.orderType === "takeaway" ||
+                    order.tableCode === "TAKEAWAY";
                   return (
                     <div
                       key={order.id}
-                      className="rounded-2xl border border-stone-200 bg-white p-4 shadow-xs"
+                      className={`rounded-2xl border bg-white p-4 shadow-xs ${
+                        isCancelled
+                          ? "border-rose-200 bg-rose-50/40"
+                          : "border-stone-200"
+                      }`}
                     >
-                      <div className="flex items-center justify-between">
+                      <div className="flex items-center justify-between gap-2">
                         <div>
-                          <div className="flex items-center gap-2">
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            {qPos && !isCancelled && (
+                              <span className="rounded-md bg-amber-900 px-2 py-0.5 text-[11px] font-extrabold text-white">
+                                Queue #{qPos.queueNumber}
+                              </span>
+                            )}
+                            <span
+                              className={`inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[10px] font-bold uppercase ${
+                                isParcel
+                                  ? "bg-indigo-100 text-indigo-800"
+                                  : "bg-stone-900 text-white"
+                              }`}
+                            >
+                              {isParcel ? (
+                                <>
+                                  <Package className="h-3 w-3" /> PARCEL
+                                </>
+                              ) : (
+                                <>
+                                  <Utensils className="h-3 w-3" /> DINE-IN •{" "}
+                                  {order.tableCode}
+                                </>
+                              )}
+                            </span>
                             <span className="text-sm font-bold text-stone-900">
                               {order.orderNumber}
                             </span>
                             {order.petpoojaKotNumber && (
                               <span className="rounded-md bg-stone-100 px-1.5 py-0.5 text-[10px] font-semibold text-stone-600">
-                                Petpooja {order.petpoojaKotNumber}
+                                {order.petpoojaKotNumber}
                               </span>
                             )}
                           </div>
-                          <p className="text-[11px] text-stone-500">
+                          <p className="mt-0.5 text-[11px] text-stone-500">
                             {new Date(order.createdAt).toLocaleTimeString([], {
                               hour: "2-digit",
                               minute: "2-digit",
@@ -1251,50 +1476,115 @@ export function CustomerTableClient({
                         </div>
 
                         <span
-                          className={`rounded-full px-2.5 py-0.5 text-[11px] font-semibold ${
-                            order.paymentStatus === "paid"
-                              ? "bg-emerald-100 text-emerald-800"
-                              : order.paymentStatus === "pending_cash"
-                                ? "bg-blue-100 text-blue-800"
-                                : order.paymentStatus === "upi_pending"
-                                  ? "bg-purple-100 text-purple-800"
-                                  : "bg-amber-100 text-amber-900"
+                          className={`shrink-0 rounded-full px-2.5 py-0.5 text-[11px] font-semibold ${
+                            isCancelled
+                              ? "bg-rose-100 text-rose-800"
+                              : order.paymentStatus === "paid"
+                                ? "bg-emerald-100 text-emerald-800"
+                                : order.paymentStatus === "pending_cash"
+                                  ? "bg-blue-100 text-blue-800"
+                                  : order.paymentStatus === "upi_pending"
+                                    ? "bg-purple-100 text-purple-800"
+                                    : "bg-amber-100 text-amber-900"
                           }`}
                         >
-                          {order.paymentStatus === "paid"
-                            ? `Paid (${order.paymentMethod?.toUpperCase()})`
-                            : order.paymentStatus === "pending_cash"
-                              ? "Cash Requested"
-                              : order.paymentStatus === "upi_pending"
-                                ? "UPI Pending"
-                                : `₹${order.totalAmount}`}
+                          {isCancelled
+                            ? "Cancelled"
+                            : order.paymentStatus === "paid"
+                              ? `Paid (${order.paymentMethod?.toUpperCase()})`
+                              : order.paymentStatus === "pending_cash"
+                                ? "Cash Requested"
+                                : order.paymentStatus === "upi_pending"
+                                  ? "UPI Pending"
+                                  : `₹${order.totalAmount}`}
                         </span>
                       </div>
 
+                      {/* Live Queue & Estimated Time Section */}
+                      {isCancelled ? (
+                        <div className="mt-3 flex items-center justify-between rounded-xl border border-rose-200 bg-rose-50 px-3 py-2 text-xs text-rose-800">
+                          <span className="font-semibold">
+                            Order Cancelled ({order.cancelReason || "Removed from queue"})
+                          </span>
+                        </div>
+                      ) : qPos ? (
+                        <div className="mt-3 grid grid-cols-3 gap-2 rounded-xl border border-amber-200 bg-amber-50/80 p-2.5 text-center text-[11px]">
+                          <div>
+                            <span className="block text-[10px] font-semibold uppercase text-amber-900/70">
+                              In Line
+                            </span>
+                            <strong className="text-stone-900">
+                              #{qPos.queueNumber} of {qPos.totalInLine}
+                            </strong>
+                            <span className="block text-[10px] text-stone-500">
+                              {qPos.ordersAhead === 0
+                                ? "Next up!"
+                                : `${qPos.ordersAhead} ahead`}
+                            </span>
+                          </div>
+                          <div>
+                            <span className="block text-[10px] font-semibold uppercase text-amber-900/70">
+                              Prep Time
+                            </span>
+                            <strong className="text-amber-900">
+                              ~{qPos.estimatedWaitMins} mins
+                            </strong>
+                            <span className="block text-[10px] text-stone-500">
+                              Dish cook: {qPos.basePrepMins}m
+                            </span>
+                          </div>
+                          <div>
+                            <span className="block text-[10px] font-semibold uppercase text-amber-900/70">
+                              Ready Around
+                            </span>
+                            <strong className="text-stone-900">
+                              {new Date(qPos.estimatedReadyAt).toLocaleTimeString(
+                                [],
+                                {
+                                  hour: "2-digit",
+                                  minute: "2-digit",
+                                }
+                              )}
+                            </strong>
+                            <span className="block truncate text-[10px] text-stone-500">
+                              {qPos.isSingleDish ? "Solo priority" : "Combo order"}
+                            </span>
+                          </div>
+                        </div>
+                      ) : order.status === "ready" ? (
+                        <div className="mt-3 rounded-xl border border-emerald-200 bg-emerald-50 px-3 py-2 text-xs font-bold text-emerald-900">
+                          {isParcel
+                            ? "Your Parcel is READY for pickup at the counter!"
+                            : `Your order is READY! Waiter is bringing it to ${order.tableName}.`}
+                        </div>
+                      ) : null}
+
                       {/* 4-Step Progress Tracker */}
-                      <div className="mt-3 grid grid-cols-4 gap-1">
-                        {ORDER_STEPS.map((step, idx) => {
-                          const completed = idx <= activeStepIdx;
-                          return (
-                            <div key={step.key} className="text-center">
-                              <div
-                                className={`h-1.5 rounded-full transition-all ${
-                                  completed ? "bg-amber-600" : "bg-stone-200"
-                                }`}
-                              />
-                              <span
-                                className={`mt-1 block text-[10px] font-medium ${
-                                  completed
-                                    ? "text-stone-900 font-semibold"
-                                    : "text-stone-400"
-                                }`}
-                              >
-                                {step.label}
-                              </span>
-                            </div>
-                          );
-                        })}
-                      </div>
+                      {!isCancelled && (
+                        <div className="mt-3 grid grid-cols-4 gap-1">
+                          {ORDER_STEPS.map((step, idx) => {
+                            const completed = idx <= activeStepIdx;
+                            return (
+                              <div key={step.key} className="text-center">
+                                <div
+                                  className={`h-1.5 rounded-full transition-all ${
+                                    completed ? "bg-amber-600" : "bg-stone-200"
+                                  }`}
+                                />
+                                <span
+                                  className={`mt-1 block text-[10px] font-medium ${
+                                    completed
+                                      ? "text-stone-900 font-semibold"
+                                      : "text-stone-400"
+                                  }`}
+                                >
+                                  {step.label}
+                                </span>
+                              </div>
+                            );
+                          })}
+                        </div>
+                      )}
 
                       {/* Ordered Items */}
                       <ul className="mt-3 space-y-1.5 border-t border-stone-100 pt-2.5 text-xs">
@@ -1324,27 +1614,43 @@ export function CustomerTableClient({
                         ))}
                       </ul>
 
-                      <div className="mt-3 flex items-center justify-between border-t border-stone-100 pt-2.5">
-                        <button
-                          type="button"
-                          onClick={() => handleReorder(order)}
-                          className="rounded-lg border border-stone-200 bg-stone-50 px-2.5 py-1 text-[11px] font-semibold text-stone-700 hover:bg-stone-100"
-                        >
-                          Reorder Items
-                        </button>
-                        {order.paymentStatus !== "paid" ? (
+                      <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-stone-100 pt-2.5">
+                        <div className="flex items-center gap-1.5">
                           <button
-                            onClick={() => handlePayUpiForOrder(order)}
-                            className="inline-flex items-center gap-1 rounded-lg bg-stone-900 px-2.5 py-1 text-[11px] font-semibold text-white"
+                            type="button"
+                            onClick={() => handleReorder(order)}
+                            className="rounded-lg border border-stone-200 bg-stone-50 px-2.5 py-1 text-[11px] font-semibold text-stone-700 hover:bg-stone-100"
                           >
-                            <CreditCard className="h-3 w-3" />
-                            Pay ₹{Math.max(0, order.totalAmount - order.paidAmount)}
+                            Reorder Items
                           </button>
-                        ) : (
-                          <span className="text-[11px] font-semibold text-emerald-700">
-                            Digital Receipt Issued
-                          </span>
-                        )}
+                          {order.status === "new" && (
+                            <button
+                              type="button"
+                              disabled={cancellingOrderId === order.id}
+                              onClick={() => handleCancelOrder(order)}
+                              className="inline-flex items-center gap-1 rounded-lg border border-rose-200 bg-rose-50 px-2.5 py-1 text-[11px] font-semibold text-rose-700 hover:bg-rose-100 disabled:opacity-50"
+                            >
+                              <XCircle className="h-3 w-3" />
+                              {cancellingOrderId === order.id
+                                ? "Cancelling..."
+                                : "Cancel Order"}
+                            </button>
+                          )}
+                        </div>
+                        {!isCancelled &&
+                          (order.paymentStatus !== "paid" ? (
+                            <button
+                              onClick={() => handlePayUpiForOrder(order)}
+                              className="inline-flex items-center gap-1 rounded-lg bg-stone-900 px-2.5 py-1 text-[11px] font-semibold text-white"
+                            >
+                              <CreditCard className="h-3 w-3" />
+                              Pay ₹{Math.max(0, order.totalAmount - order.paidAmount)}
+                            </button>
+                          ) : (
+                            <span className="text-[11px] font-semibold text-emerald-700">
+                              Digital Receipt Issued
+                            </span>
+                          ))}
                       </div>
                     </div>
                   );
@@ -1701,8 +2007,49 @@ export function CustomerTableClient({
               />
             </div>
 
-            {/* Table Number + QR Scanner + Keep Empty */}
-            <div className="mt-4 rounded-2xl border border-amber-200 bg-amber-50 p-3.5 space-y-2.5">
+            {/* Order Type: Dine-In vs Parcel */}
+            <div className="mt-4 rounded-2xl border border-stone-200 bg-stone-50 p-3.5">
+              <p className="text-[11px] font-bold uppercase tracking-wide text-stone-700">
+                Dining Option (Dine-In / Parcel)
+              </p>
+              <div className="mt-2 grid grid-cols-2 gap-2">
+                <button
+                  type="button"
+                  onClick={() => setOrderMode("dine_in")}
+                  className={`flex items-center justify-center gap-1.5 rounded-xl border px-3 py-2.5 text-xs font-bold transition ${
+                    orderMode === "dine_in"
+                      ? "border-stone-900 bg-stone-900 text-white shadow-xs"
+                      : "border-stone-200 bg-white text-stone-700"
+                  }`}
+                >
+                  <Utensils className="h-4 w-4" />
+                  Dine-In
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setOrderMode("takeaway")}
+                  className={`flex items-center justify-center gap-1.5 rounded-xl border px-3 py-2.5 text-xs font-bold transition ${
+                    orderMode === "takeaway"
+                      ? "border-indigo-700 bg-indigo-700 text-white shadow-xs"
+                      : "border-stone-200 bg-white text-stone-700"
+                  }`}
+                >
+                  <Package className="h-4 w-4" />
+                  Parcel (Takeaway)
+                </button>
+              </div>
+            </div>
+
+            {orderMode === "takeaway" ? (
+              <div className="mt-3 rounded-2xl border border-indigo-200 bg-indigo-50 p-3.5 text-xs text-indigo-950">
+                <p className="font-bold">Parcel / Takeaway Order</p>
+                <p className="mt-0.5 text-[11px] text-indigo-900/90">
+                  Packed fresh for pickup with no table required and zero service charge. Live queue number & ready time shown after placing order.
+                </p>
+              </div>
+            ) : (
+              /* Table Number + QR Scanner + Keep Empty */
+              <div className="mt-3 rounded-2xl border border-amber-200 bg-amber-50 p-3.5 space-y-2.5">
               <div className="flex items-center justify-between gap-2">
                 <label className="text-[11px] font-bold uppercase tracking-wide text-amber-900">
                   Table Number (Optional)
@@ -1795,6 +2142,7 @@ export function CustomerTableClient({
                   : `Order goes to Kitchen & POS. Waiter will be notified to serve water & food to ${table.name}.`}
               </p>
             </div>
+            )}
 
             {/* Split Bill Option in Checkout */}
             <div className="mt-4 rounded-2xl border border-stone-200 bg-stone-50 p-3.5">
@@ -1933,7 +2281,10 @@ export function CustomerTableClient({
                 <span>₹{cartGst.toFixed(2)}</span>
               </div>
               <div className="flex justify-between">
-                <span>Service Charge ({settings.serviceChargeRate}%)</span>
+                <span>
+                  Service Charge (
+                  {orderMode === "dine_in" ? `${settings.serviceChargeRate}%` : "Parcel ₹0"})
+                </span>
                 <span>₹{cartSvc.toFixed(2)}</span>
               </div>
               <div className="flex justify-between border-t border-stone-200 pt-2 text-sm font-bold text-stone-900">
