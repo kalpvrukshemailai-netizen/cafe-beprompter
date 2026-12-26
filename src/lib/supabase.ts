@@ -110,7 +110,7 @@ function createTimeoutFetch(): typeof fetch {
     }
     return fetch(input, {
       ...init,
-      signal: AbortSignal.timeout(5500),
+      signal: AbortSignal.timeout(8000),
     });
   };
 }
@@ -859,7 +859,8 @@ export async function loadStateFromSupabase<T = PersistedCafeStore>(
 
 export async function saveStateToSupabase(
   state: PersistedCafeStore,
-  cafeId: string = "default"
+  cafeId: string = "default",
+  options?: { syncRelational?: boolean }
 ): Promise<boolean> {
   const client = getSupabaseClient();
   if (!client) return false;
@@ -869,6 +870,21 @@ export async function saveStateToSupabase(
     (cafeId === "default" ? "roast-ritual" : cafeId.replace(/[^a-z0-9-]/gi, "-"));
 
   try {
+    // 1. Always persist atomic rms_state snapshot first (1 single DB query -> never floods PostgREST's 10-connection pool)
+    const { error: snapErr } = await client.from("rms_state").upsert(
+      {
+        id: cafeId,
+        state,
+        updated_at: new Date().toISOString(),
+      },
+      { onConflict: "id" }
+    );
+    if (snapErr) return false;
+
+    if (!options?.syncRelational) {
+      return true;
+    }
+
     const { error: cafeErr } = await client.from("cafes").upsert(
       {
         id: cafeId,
@@ -896,43 +912,37 @@ export async function saveStateToSupabase(
     );
     if (cafeErr) return false;
 
-    const results = await Promise.allSettled([
-      client.from("rms_state").upsert(
-        {
-          id: cafeId,
-          state,
-          updated_at: new Date().toISOString(),
-        },
-        { onConflict: "id" }
-      ),
-      state.outlets.length > 0
-        ? client.from("outlets").upsert(
-            state.outlets.map((o) => ({
-              cafe_id: cafeId,
-              id: o.id,
-              code: o.code,
-              name: o.name,
-              city: o.city,
-              address: o.address,
-              phone: o.phone,
-              gstin: o.gstin,
-              is_active: o.isActive,
-            })),
-            { onConflict: "cafe_id,id" }
-          )
-        : Promise.resolve(),
-      state.tables.length > 0
-        ? client.from("cafe_tables").upsert(
-            state.tables.map((t) => ({
-              cafe_id: cafeId,
-              id: t.id,
-              outlet_id: t.outletId,
-              code: t.code,
-              name: t.name,
-              zone: t.zone,
-              seats: t.seats,
-              status: t.status,
-              guest_name: t.guestName,
+    const relationalOps: Array<() => PromiseLike<unknown>> = [
+      () =>
+        state.outlets.length > 0
+          ? client.from("outlets").upsert(
+              state.outlets.map((o) => ({
+                cafe_id: cafeId,
+                id: o.id,
+                code: o.code,
+                name: o.name,
+                city: o.city,
+                address: o.address,
+                phone: o.phone,
+                gstin: o.gstin,
+                is_active: o.isActive,
+              })),
+              { onConflict: "cafe_id,id" }
+            )
+          : Promise.resolve(),
+      () =>
+        state.tables.length > 0
+          ? client.from("cafe_tables").upsert(
+              state.tables.map((t) => ({
+                cafe_id: cafeId,
+                id: t.id,
+                outlet_id: t.outletId,
+                code: t.code,
+                name: t.name,
+                zone: t.zone,
+                seats: t.seats,
+                status: t.status,
+                guest_name: t.guestName,
               party_size: t.partySize,
               seated_at: t.seatedAt,
               assigned_waiter: t.assignedWaiter,
@@ -941,7 +951,8 @@ export async function saveStateToSupabase(
             { onConflict: "cafe_id,id" }
           )
         : Promise.resolve(),
-      state.categories.length > 0
+      () =>
+        state.categories.length > 0
         ? client.from("menu_categories").upsert(
             state.categories.map((c) => ({
               cafe_id: cafeId,
@@ -954,7 +965,8 @@ export async function saveStateToSupabase(
             { onConflict: "cafe_id,id" }
           )
         : Promise.resolve(),
-      state.menuItems.length > 0
+      () =>
+        state.menuItems.length > 0
         ? client.from("menu_items").upsert(
             state.menuItems.map((m) => ({
               cafe_id: cafeId,
@@ -980,7 +992,8 @@ export async function saveStateToSupabase(
             { onConflict: "cafe_id,id" }
           )
         : Promise.resolve(),
-      state.orders.length > 0
+      () =>
+        state.orders.length > 0
         ? client.from("orders").upsert(
             state.orders.map((o) => ({
               cafe_id: cafeId,
@@ -1024,7 +1037,8 @@ export async function saveStateToSupabase(
             { onConflict: "cafe_id,id" }
           )
         : Promise.resolve(),
-      state.waiterCalls.length > 0
+      () =>
+        state.waiterCalls.length > 0
         ? client.from("waiter_calls").upsert(
             state.waiterCalls.map((w) => ({
               cafe_id: cafeId,
@@ -1041,7 +1055,8 @@ export async function saveStateToSupabase(
             { onConflict: "cafe_id,id" }
           )
         : Promise.resolve(),
-      state.customers.length > 0
+      () =>
+        state.customers.length > 0
         ? client.from("customers").upsert(
             state.customers.map((c) => ({
               cafe_id: cafeId,
@@ -1057,7 +1072,8 @@ export async function saveStateToSupabase(
             { onConflict: "cafe_id,phone" }
           )
         : Promise.resolve(),
-      state.reservations.length > 0
+      () =>
+        state.reservations.length > 0
         ? client.from("reservations").upsert(
             state.reservations.map((r) => ({
               cafe_id: cafeId,
@@ -1077,7 +1093,8 @@ export async function saveStateToSupabase(
             { onConflict: "cafe_id,id" }
           )
         : Promise.resolve(),
-      state.waitlist.length > 0
+      () =>
+        state.waitlist.length > 0
         ? client.from("waitlist").upsert(
             state.waitlist.map((w) => ({
               cafe_id: cafeId,
@@ -1094,7 +1111,8 @@ export async function saveStateToSupabase(
             { onConflict: "cafe_id,id" }
           )
         : Promise.resolve(),
-      state.inventory.length > 0
+      () =>
+        state.inventory.length > 0
         ? client.from("inventory").upsert(
             state.inventory.map((i) => ({
               cafe_id: cafeId,
@@ -1112,7 +1130,8 @@ export async function saveStateToSupabase(
             { onConflict: "cafe_id,id" }
           )
         : Promise.resolve(),
-      state.recipes.length > 0
+      () =>
+        state.recipes.length > 0
         ? client.from("recipes").upsert(
             state.recipes.map((r) => ({
               cafe_id: cafeId,
@@ -1123,7 +1142,8 @@ export async function saveStateToSupabase(
             { onConflict: "cafe_id,menu_item_id" }
           )
         : Promise.resolve(),
-      state.stockMovements.length > 0
+      () =>
+        state.stockMovements.length > 0
         ? client.from("stock_movements").upsert(
             state.stockMovements.slice(-200).map((m) => ({
               cafe_id: cafeId,
@@ -1140,7 +1160,8 @@ export async function saveStateToSupabase(
             { onConflict: "cafe_id,id" }
           )
         : Promise.resolve(),
-      state.coupons.length > 0
+      () =>
+        state.coupons.length > 0
         ? client.from("coupons").upsert(
             state.coupons.map((c) => ({
               cafe_id: cafeId,
@@ -1156,7 +1177,8 @@ export async function saveStateToSupabase(
             { onConflict: "cafe_id,id" }
           )
         : Promise.resolve(),
-      state.campaigns.length > 0
+      () =>
+        state.campaigns.length > 0
         ? client.from("campaigns").upsert(
             state.campaigns.map((c) => ({
               cafe_id: cafeId,
@@ -1170,7 +1192,8 @@ export async function saveStateToSupabase(
             { onConflict: "cafe_id,id" }
           )
         : Promise.resolve(),
-      state.staff.length > 0
+      () =>
+        state.staff.length > 0
         ? client.from("staff").upsert(
             state.staff.map((s) => ({
               cafe_id: cafeId,
@@ -1188,7 +1211,8 @@ export async function saveStateToSupabase(
             { onConflict: "cafe_id,id" }
           )
         : Promise.resolve(),
-      state.activityLogs.length > 0
+      () =>
+        state.activityLogs.length > 0
         ? client.from("activity_logs").upsert(
             state.activityLogs.slice(-150).map((a) => ({
               cafe_id: cafeId,
@@ -1203,7 +1227,8 @@ export async function saveStateToSupabase(
             { onConflict: "cafe_id,id" }
           )
         : Promise.resolve(),
-      state.feedback.length > 0
+      () =>
+        state.feedback.length > 0
         ? client.from("feedback").upsert(
             state.feedback.map((f) => ({
               cafe_id: cafeId,
@@ -1218,7 +1243,8 @@ export async function saveStateToSupabase(
             { onConflict: "cafe_id,id" }
           )
         : Promise.resolve(),
-      state.petpoojaLogs.length > 0
+      () =>
+        state.petpoojaLogs.length > 0
         ? client.from("petpooja_logs").upsert(
             state.petpoojaLogs.slice(-100).map((p) => ({
               cafe_id: cafeId,
@@ -1234,7 +1260,8 @@ export async function saveStateToSupabase(
             { onConflict: "cafe_id,id" }
           )
         : Promise.resolve(),
-      (state.suppliers || []).length > 0
+      () =>
+        (state.suppliers || []).length > 0
         ? client.from("suppliers").upsert(
             (state.suppliers || []).map((s) => ({
               cafe_id: cafeId,
@@ -1252,7 +1279,8 @@ export async function saveStateToSupabase(
             { onConflict: "cafe_id,id" }
           )
         : Promise.resolve(),
-      (state.printJobs || []).length > 0
+      () =>
+        (state.printJobs || []).length > 0
         ? client.from("print_jobs").upsert(
             (state.printJobs || []).slice(-100).map((pj) => ({
               cafe_id: cafeId,
@@ -1269,9 +1297,18 @@ export async function saveStateToSupabase(
             { onConflict: "cafe_id,id" }
           )
         : Promise.resolve(),
-    ]);
+    ];
 
-    return results.every((r) => r.status === "fulfilled");
+    let allOk = true;
+    for (let i = 0; i < relationalOps.length; i += 2) {
+      const batch = relationalOps.slice(i, i + 2).map((fn) => fn());
+      const batchRes = await Promise.allSettled(batch);
+      if (batchRes.some((r) => r.status === "rejected")) {
+        allOk = false;
+      }
+    }
+
+    return allOk;
   } catch {
     return false;
   }

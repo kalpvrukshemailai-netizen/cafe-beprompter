@@ -26,7 +26,7 @@ export async function PATCH(req: NextRequest) {
       publishRealtime("settings_updated", undefined, {
         petpoojaMode: updated.petpoojaMode,
       });
-      await flushStoreToSupabase();
+      await flushStoreToSupabase(undefined, { syncRelational: true });
       return NextResponse.json({ settings: updated });
     });
   } catch (err) {

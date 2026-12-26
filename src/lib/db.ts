@@ -911,8 +911,8 @@ export async function ensureStoreReady(explicitCafeId?: string): Promise<void> {
   const now = Date.now();
   const hydratedMap = getHydratedMap();
   const last = hydratedMap[cafeId] || 0;
-  // Refresh from Supabase if cold start or >5s elapsed (single fast query, coalesced across concurrent requests)
-  if (!stores[cafeId] || now - last > 5000) {
+  // Refresh from Supabase if cold start or >800ms elapsed (single fast rms_state query, coalesced per Lambda)
+  if (!stores[cafeId] || now - last > 800) {
     const inFlightMap = getInFlightLoadMap();
     if (inFlightMap[cafeId]) {
       await inFlightMap[cafeId];
@@ -968,7 +968,7 @@ export async function ensureStoreReady(explicitCafeId?: string): Promise<void> {
           stores[cafeId] = fallback;
         }
         if (stores[cafeId]) {
-          hydratedMap[cafeId] = Date.now() - 3000;
+          hydratedMap[cafeId] = Date.now() - 400;
           return;
         }
         throw new Error(`Temporary database timeout loading "${cafeId}"`);
@@ -997,17 +997,29 @@ export async function ensureStoreReady(explicitCafeId?: string): Promise<void> {
 }
 
 export async function flushStoreToSupabase(
-  explicitCafeId?: string
+  explicitCafeId?: string,
+  options?: { syncRelational?: boolean }
 ): Promise<void> {
   if (!getSupabaseClient()) return;
   const cafeId = getActiveCafeId(explicitCafeId);
   const pendingMap = getPendingSyncMap();
   const stores = getStoresMap();
+  let saved = true;
   if (pendingMap[cafeId]) {
-    await pendingMap[cafeId];
+    saved = await pendingMap[cafeId]!;
     pendingMap[cafeId] = null;
+    if (options?.syncRelational && stores[cafeId]) {
+      saved = await saveStateToSupabase(stores[cafeId], cafeId, options);
+    }
   } else if (stores[cafeId]) {
-    await saveStateToSupabase(stores[cafeId], cafeId);
+    saved = await saveStateToSupabase(stores[cafeId], cafeId, options);
+  }
+  if (!saved && stores[cafeId]) {
+    await new Promise((res) => setTimeout(res, 250));
+    saved = await saveStateToSupabase(stores[cafeId], cafeId, options);
+  }
+  if (!saved) {
+    throw new Error("Could not sync changes to cloud database. Please retry.");
   }
   getHydratedMap()[cafeId] = Date.now();
 }
@@ -1255,7 +1267,7 @@ export async function registerNewCafe(input: {
   getCafeDirectoryMap()[baseSlug] = entry;
 
   persistStore(state, cafeId);
-  await flushStoreToSupabase(cafeId);
+  await flushStoreToSupabase(cafeId, { syncRelational: true });
 
   return { cafeId, slug: baseSlug, name, ownerEmail, outletId };
 }

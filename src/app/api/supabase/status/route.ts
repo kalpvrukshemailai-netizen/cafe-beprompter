@@ -26,7 +26,7 @@ export async function POST(req: NextRequest) {
         { status: 401 }
       );
     }
-    await flushStoreToSupabase(cafeId);
+    await flushStoreToSupabase(cafeId, { syncRelational: true });
     const status = await checkSupabaseHealth();
     return NextResponse.json(status);
   });

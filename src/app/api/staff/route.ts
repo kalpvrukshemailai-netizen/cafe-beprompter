@@ -65,7 +65,7 @@ export async function POST(req: NextRequest) {
       details: `Added ${member.name} as ${member.role}`,
     });
     publishRealtime("staff_updated");
-    await flushStoreToSupabase();
+    await flushStoreToSupabase(undefined, { syncRelational: true });
     return NextResponse.json({ member }, { status: 201 });
     });
   } catch (err) {
@@ -117,7 +117,7 @@ export async function PATCH(req: NextRequest) {
         : `Updated ${member.name} (${member.role}, ${member.assignedSection})`,
     });
     publishRealtime("staff_updated");
-    await flushStoreToSupabase();
+    await flushStoreToSupabase(undefined, { syncRelational: true });
     return NextResponse.json({ member });
     });
   } catch (err) {
