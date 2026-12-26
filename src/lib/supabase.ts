@@ -103,6 +103,18 @@ export function getSupabaseConfig(): {
 let cachedClient: SupabaseClient | null = null;
 let cachedKey = "";
 
+function createTimeoutFetch(): typeof fetch {
+  return (input: RequestInfo | URL, init?: RequestInit) => {
+    if (init?.signal || typeof AbortSignal.timeout !== "function") {
+      return fetch(input, init);
+    }
+    return fetch(input, {
+      ...init,
+      signal: AbortSignal.timeout(5500),
+    });
+  };
+}
+
 export function getSupabaseClient(): SupabaseClient | null {
   const { url, key } = getSupabaseConfig();
   if (!url || !key) return null;
@@ -110,6 +122,7 @@ export function getSupabaseClient(): SupabaseClient | null {
   if (!cachedClient || cachedKey !== sig) {
     cachedClient = createClient(url, key, {
       auth: { persistSession: false, autoRefreshToken: false },
+      global: { fetch: createTimeoutFetch() },
     });
     cachedKey = sig;
   }
@@ -245,13 +258,34 @@ export async function findCafeIdByStaffEmailInSupabase(
   }
 }
 
-export async function loadStateFromSupabase<T = PersistedCafeStore>(
+export async function loadStateFromSupabaseWithStatus<T = PersistedCafeStore>(
   cafeId: string = "default"
-): Promise<T | null> {
+): Promise<{ status: "ok" | "not_found" | "error"; data: T | null }> {
   const client = getSupabaseClient();
-  if (!client) return null;
+  if (!client) return { status: "error", data: null };
 
   try {
+    // Fast single-query path: load pre-hydrated JSON snapshot from rms_state (1 DB query instead of 22)
+    const { data: snapRow, error: snapErr } = await client
+      .from("rms_state")
+      .select("state")
+      .eq("id", cafeId)
+      .maybeSingle();
+
+    if (snapErr) {
+      return { status: "error", data: null };
+    }
+
+    const snap = snapRow?.state as PersistedCafeStore | undefined;
+    if (
+      snap &&
+      Array.isArray(snap.tables) &&
+      Array.isArray(snap.outlets) &&
+      Array.isArray(snap.staff)
+    ) {
+      return { status: "ok", data: snap as unknown as T };
+    }
+
     const [
       cafeRes,
       outletsRes,
@@ -374,8 +408,12 @@ export async function loadStateFromSupabase<T = PersistedCafeStore>(
     const legacy = legacyRes.data?.state as PersistedCafeStore | undefined;
     const cafeRow = cafeRes.data;
 
+    if (cafeRes.error || legacyRes.error) {
+      return { status: "error", data: null };
+    }
+
     if (!cafeRow && !legacy) {
-      return null;
+      return { status: "not_found", data: null };
     }
 
     // If relational rows exist for this cafe, hydrate directly from normalized PostgreSQL tables
@@ -800,16 +838,23 @@ export async function loadStateFromSupabase<T = PersistedCafeStore>(
         petpoojaLogs,
         nextIds,
       };
-      return store as unknown as T;
+      return { status: "ok", data: store as unknown as T };
     }
 
     if (legacy) {
-      return legacy as unknown as T;
+      return { status: "ok", data: legacy as unknown as T };
     }
-    return null;
+    return { status: "not_found", data: null };
   } catch {
-    return null;
+    return { status: "error", data: null };
   }
+}
+
+export async function loadStateFromSupabase<T = PersistedCafeStore>(
+  cafeId: string = "default"
+): Promise<T | null> {
+  const res = await loadStateFromSupabaseWithStatus<T>(cafeId);
+  return res.data;
 }
 
 export async function saveStateToSupabase(

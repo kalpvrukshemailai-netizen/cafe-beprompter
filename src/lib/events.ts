@@ -58,6 +58,9 @@ function getCafeSubscribers(cafeId: string): Set<Subscriber> {
 }
 
 function ensureSupabaseBroadcastSubscription(cafeId: string): void {
+  // On serverless platforms (Vercel), avoid holding persistent WebSocket connections open inside SSE lambdas;
+  // clients combine short-lived SSE with automatic polling fallback.
+  if (process.env.VERCEL === "1") return;
   const client = getSupabaseClient();
   if (!client) return;
 
@@ -148,7 +151,7 @@ export function publishRealtime(
       event: "rms",
       payload: event,
     });
-  } else {
+  } else if (process.env.VERCEL !== "1") {
     const client = getSupabaseClient();
     if (client) {
       const ch = client.channel(`beprompter-rms:${cafeId}`);

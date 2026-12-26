@@ -8,7 +8,7 @@ import {
   findCafeIdByStaffEmailInSupabase,
   getSupabaseClient,
   listCafesInSupabase,
-  loadStateFromSupabase,
+  loadStateFromSupabaseWithStatus,
   resolveCafeInSupabase,
   saveStateToSupabase,
 } from "./supabase";
@@ -104,6 +104,7 @@ const globalForStore = globalThis as unknown as {
   __beprompterStores?: Record<string, StoreState>;
   __beprompterLastHydratedByCafe?: Record<string, number>;
   __beprompterPendingSyncByCafe?: Record<string, Promise<boolean> | null>;
+  __beprompterInFlightLoadByCafe?: Record<string, Promise<void> | null>;
   __beprompterCafeDirectory?: Record<string, { id: string; slug: string; name: string }>;
   __beprompterPersistDir?: string;
 };
@@ -137,6 +138,13 @@ function getPendingSyncMap(): Record<string, Promise<boolean> | null> {
     globalForStore.__beprompterPendingSyncByCafe = {};
   }
   return globalForStore.__beprompterPendingSyncByCafe;
+}
+
+function getInFlightLoadMap(): Record<string, Promise<void> | null> {
+  if (!globalForStore.__beprompterInFlightLoadByCafe) {
+    globalForStore.__beprompterInFlightLoadByCafe = {};
+  }
+  return globalForStore.__beprompterInFlightLoadByCafe;
 }
 
 function getCafeDirectoryMap(): Record<
@@ -903,55 +911,88 @@ export async function ensureStoreReady(explicitCafeId?: string): Promise<void> {
   const now = Date.now();
   const hydratedMap = getHydratedMap();
   const last = hydratedMap[cafeId] || 0;
-  // Refresh from Supabase if cold start or >1.5s elapsed (keeps multi-instance Vercel consistent)
-  if (!stores[cafeId] || now - last > 1500) {
-    const remote = await loadStateFromSupabase<StoreState>(cafeId);
-    if (
-      remote &&
-      Array.isArray(remote.tables) &&
-      Array.isArray(remote.outlets) &&
-      Array.isArray(remote.staff)
-    ) {
-      remote.settings.cafeId = remote.settings.cafeId || cafeId;
-      remote.settings.cafeSlug =
-        remote.settings.cafeSlug ||
-        (cafeId === "default" ? "roast-ritual" : cafeId);
-      const migratedHashes = hashUnmigratedStaffPasswords(remote);
-      stores[cafeId] = remote;
-      hydratedMap[cafeId] = now;
-      if (remote.settings.cafeSlug) {
-        const entry = {
-          id: cafeId,
-          slug: remote.settings.cafeSlug,
-          name: remote.settings.cafeName,
-        };
-        getCafeDirectoryMap()[cafeId] = entry;
-        getCafeDirectoryMap()[remote.settings.cafeSlug] = entry;
-      }
-      try {
-        fs.writeFileSync(
-          resolvePersistPath(cafeId),
-          JSON.stringify(remote, null, 2),
-          "utf8"
-        );
-      } catch {
-        // ignore
-      }
-      if (migratedHashes) {
-        await saveStateToSupabase(remote, cafeId);
-      }
+  // Refresh from Supabase if cold start or >5s elapsed (single fast query, coalesced across concurrent requests)
+  if (!stores[cafeId] || now - last > 5000) {
+    const inFlightMap = getInFlightLoadMap();
+    if (inFlightMap[cafeId]) {
+      await inFlightMap[cafeId];
       return;
     }
 
-    // First-time Supabase initialization for default pilot cafe
-    if (cafeId === "default") {
-      const initial = getStore(cafeId);
-      await saveStateToSupabase(initial, cafeId);
-      hydratedMap[cafeId] = now;
-      return;
-    }
+    const loadTask = (async () => {
+      const result = await loadStateFromSupabaseWithStatus<StoreState>(cafeId);
+      const remote = result.data;
+      if (
+        result.status === "ok" &&
+        remote &&
+        Array.isArray(remote.tables) &&
+        Array.isArray(remote.outlets) &&
+        Array.isArray(remote.staff)
+      ) {
+        remote.settings.cafeId = remote.settings.cafeId || cafeId;
+        remote.settings.cafeSlug =
+          remote.settings.cafeSlug ||
+          (cafeId === "default" ? "roast-ritual" : cafeId);
+        const migratedHashes = hashUnmigratedStaffPasswords(remote);
+        stores[cafeId] = remote;
+        hydratedMap[cafeId] = Date.now();
+        if (remote.settings.cafeSlug) {
+          const entry = {
+            id: cafeId,
+            slug: remote.settings.cafeSlug,
+            name: remote.settings.cafeName,
+          };
+          getCafeDirectoryMap()[cafeId] = entry;
+          getCafeDirectoryMap()[remote.settings.cafeSlug] = entry;
+        }
+        try {
+          fs.writeFileSync(
+            resolvePersistPath(cafeId),
+            JSON.stringify(remote, null, 2),
+            "utf8"
+          );
+        } catch {
+          // ignore
+        }
+        if (migratedHashes) {
+          await saveStateToSupabase(remote, cafeId);
+        }
+        return;
+      }
 
-    throw new Error(`Cafe tenant "${cafeId}" not found`);
+      // If transient network/timeout error occurred, keep serving in-memory / fallback state cleanly without overwriting Supabase
+      if (result.status === "error") {
+        if (!stores[cafeId] && cafeId === "default") {
+          const fallback = createSeedState();
+          hashUnmigratedStaffPasswords(fallback);
+          stores[cafeId] = fallback;
+        }
+        if (stores[cafeId]) {
+          hydratedMap[cafeId] = Date.now() - 3000;
+          return;
+        }
+        throw new Error(`Temporary database timeout loading "${cafeId}"`);
+      }
+
+      // First-time Supabase initialization ONLY when "default" row truly does not exist yet
+      if (cafeId === "default") {
+        const initial = getStore(cafeId);
+        await saveStateToSupabase(initial, cafeId);
+        hydratedMap[cafeId] = Date.now();
+        return;
+      }
+
+      throw new Error(`Cafe tenant "${cafeId}" not found`);
+    })();
+
+    inFlightMap[cafeId] = loadTask;
+    try {
+      await loadTask;
+    } finally {
+      if (inFlightMap[cafeId] === loadTask) {
+        inFlightMap[cafeId] = null;
+      }
+    }
   }
 }
 

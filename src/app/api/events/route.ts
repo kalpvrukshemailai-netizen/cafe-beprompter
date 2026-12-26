@@ -54,10 +54,14 @@ export async function GET(req: NextRequest) {
         }
       }, 20000);
 
+      let closed = false;
       cleanup = () => {
+        if (closed) return;
+        closed = true;
         clearInterval(heartbeat);
         unsubscribe();
       };
+      req.signal.addEventListener("abort", cleanup, { once: true });
     },
     cancel() {
       if (cleanup) cleanup();
