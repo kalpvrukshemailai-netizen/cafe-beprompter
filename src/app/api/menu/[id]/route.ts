@@ -1,12 +1,11 @@
 import { NextRequest, NextResponse } from "next/server";
-import { getAdminSession } from "@/lib/auth";
 import {
-  ensureStoreReady,
   flushStoreToSupabase,
   toggleMenuItemAvailability,
   updateMenuItem,
 } from "@/lib/db";
 import { publishRealtime } from "@/lib/events";
+import { withTenantContext } from "@/lib/tenant";
 import type { KitchenStation } from "@/lib/types";
 
 export const dynamic = "force-dynamic";
@@ -16,14 +15,13 @@ export async function PATCH(
   context: { params: Promise<{ id: string }> }
 ) {
   try {
-    await ensureStoreReady();
-    const session = await getAdminSession();
-    if (!session) {
-      return NextResponse.json(
-        { error: "Staff login required" },
-        { status: 401 }
-      );
-    }
+    return await withTenantContext(req, async ({ session }) => {
+      if (!session) {
+        return NextResponse.json(
+          { error: "Staff login required" },
+          { status: 401 }
+        );
+      }
     const { id } = await context.params;
     const itemId = Number(id);
     if (!Number.isFinite(itemId)) {
@@ -34,6 +32,7 @@ export async function PATCH(
       isAvailable?: boolean;
       name?: string;
       description?: string;
+      itemNumber?: string;
       price?: number;
       station?: KitchenStation;
       outletIdForPrice?: string;
@@ -44,6 +43,7 @@ export async function PATCH(
       typeof body.isAvailable === "boolean" &&
       body.price === undefined &&
       body.outletPrice === undefined &&
+      body.itemNumber === undefined &&
       body.name === undefined
         ? toggleMenuItemAvailability(itemId, body.isAvailable)
         : updateMenuItem(itemId, body);
@@ -58,6 +58,7 @@ export async function PATCH(
     });
     await flushStoreToSupabase();
     return NextResponse.json({ item });
+    });
   } catch (err) {
     return NextResponse.json(
       { error: err instanceof Error ? err.message : "Failed to update item" },

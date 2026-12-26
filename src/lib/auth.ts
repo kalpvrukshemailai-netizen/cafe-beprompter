@@ -1,6 +1,6 @@
 import crypto from "node:crypto";
 import { cookies } from "next/headers";
-import { authenticateStaff } from "./db";
+import { authenticateStaff, getSettings } from "./db";
 import type { StaffRole } from "./types";
 
 export const SESSION_COOKIE_NAME = "beprompter_admin_session";
@@ -9,6 +9,8 @@ const AUTH_SECRET =
   process.env.AUTH_SECRET || "beprompter-cafe-dev-secret-change-in-prod";
 
 export interface StaffSession {
+  cafeId: string;
+  cafeSlug: string;
   email: string;
   name: string;
   role: StaffRole;
@@ -34,11 +36,27 @@ function sign(payloadBase64: string): string {
 
 export function verifyStaffCredentials(
   email: string,
-  password: string
-): { email: string; name: string; role: StaffRole; outletId: string } | null {
-  const staff = authenticateStaff(email, password);
+  password: string,
+  cafeId?: string
+): {
+  cafeId: string;
+  cafeSlug: string;
+  email: string;
+  name: string;
+  role: StaffRole;
+  outletId: string;
+} | null {
+  const staff = authenticateStaff(email, password, cafeId);
   if (!staff) return null;
+  const settings = getSettings();
+  const resolvedCafeId = settings.cafeId || cafeId || "default";
+  const resolvedSlug =
+    settings.cafeSlug ||
+    (resolvedCafeId === "default" ? "roast-ritual" : resolvedCafeId);
+
   return {
+    cafeId: resolvedCafeId,
+    cafeSlug: resolvedSlug,
     email: staff.email,
     name: staff.name,
     role: staff.role,
@@ -47,12 +65,19 @@ export function verifyStaffCredentials(
 }
 
 export function createSessionToken(user: {
+  cafeId?: string;
+  cafeSlug?: string;
   email: string;
   name: string;
   role: StaffRole;
   outletId: string;
 }): string {
+  const cafeId = user.cafeId || "default";
+  const cafeSlug =
+    user.cafeSlug || (cafeId === "default" ? "roast-ritual" : cafeId);
   const session: StaffSession = {
+    cafeId,
+    cafeSlug,
     email: user.email.trim().toLowerCase(),
     name: user.name,
     role: user.role,
@@ -81,6 +106,8 @@ export function parseSessionToken(token: string | undefined): StaffSession | nul
     const parsed = JSON.parse(
       Buffer.from(payloadBase64, "base64url").toString("utf8")
     ) as {
+      cafeId?: string;
+      cafeSlug?: string;
       email?: string;
       name?: string;
       role?: string;
@@ -90,7 +117,6 @@ export function parseSessionToken(token: string | undefined): StaffSession | nul
     if (!parsed || !parsed.exp || parsed.exp < Date.now()) {
       return null;
     }
-    // Support legacy "admin" tokens cleanly as "owner"
     const rawRole = String(parsed.role || "");
     const role: StaffRole =
       rawRole === "admin"
@@ -99,7 +125,11 @@ export function parseSessionToken(token: string | undefined): StaffSession | nul
           ? (rawRole as StaffRole)
           : "owner";
 
+    const cafeId = parsed.cafeId || "default";
     return {
+      cafeId,
+      cafeSlug:
+        parsed.cafeSlug || (cafeId === "default" ? "roast-ritual" : cafeId),
       email: parsed.email || "admin@beprompter.in",
       name: parsed.name || "Shaurya Pratap (Owner)",
       role,
@@ -118,6 +148,5 @@ export async function getAdminSession(): Promise<StaffSession | null> {
 }
 
 export function canAccess(role: StaffRole, allowed: StaffRole[]): boolean {
-  if (role === "owner") return true;
   return allowed.includes(role);
 }

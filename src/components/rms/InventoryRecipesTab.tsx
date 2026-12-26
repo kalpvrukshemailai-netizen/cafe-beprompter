@@ -1,17 +1,26 @@
 "use client";
 
-import { AlertTriangle, Boxes, PackagePlus, Trash2 } from "lucide-react";
+import {
+  AlertTriangle,
+  Boxes,
+  FileText,
+  PackagePlus,
+  Trash2,
+  Truck,
+} from "lucide-react";
 import { useState } from "react";
 import type {
   InventoryItem,
   MenuItem,
   RecipeMapping,
   StockMovement,
+  SupplierRecord,
 } from "@/lib/types";
 
 interface InventoryRecipesTabProps {
   outletId: string;
   inventory: InventoryItem[];
+  suppliers?: SupplierRecord[];
   recipes: RecipeMapping[];
   movements: StockMovement[];
   menu: MenuItem[];
@@ -22,6 +31,7 @@ interface InventoryRecipesTabProps {
 export function InventoryRecipesTab({
   outletId,
   inventory,
+  suppliers = [],
   recipes,
   movements,
   menu,
@@ -40,6 +50,17 @@ export function InventoryRecipesTab({
   const [recipeMenuId, setRecipeMenuId] = useState(menu[0]?.id || 1);
   const [recipeInvId, setRecipeInvId] = useState(inventory[0]?.id || 1);
   const [recipeQty, setRecipeQty] = useState("20");
+
+  // Supplier & Purchase Invoice state
+  const [supName, setSupName] = useState("");
+  const [supPhone, setSupPhone] = useState("");
+  const [supGstin, setSupGstin] = useState("");
+  const [supCat, setSupCat] = useState("Dairy & Coffee");
+  const [purInvId, setPurInvId] = useState(inventory[0]?.id || 0);
+  const [purSupId, setPurSupId] = useState(suppliers[0]?.id || 0);
+  const [purQty, setPurQty] = useState("");
+  const [purCost, setPurCost] = useState("");
+  const [purInvoice, setPurInvoice] = useState("");
 
   const lowStock = inventory.filter((i) => i.quantity <= i.minThreshold);
 
@@ -126,6 +147,57 @@ export function InventoryRecipesTab({
     if (res.ok) {
       await onRefresh();
       onNotify("Recipe usage rule saved!");
+    }
+  };
+
+  const handleCreateSupplier = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const res = await fetch("/api/inventory", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        action: "create_supplier",
+        outletId,
+        name: supName,
+        phone: supPhone,
+        gstin: supGstin,
+        category: supCat,
+      }),
+    });
+    if (res.ok) {
+      setSupName("");
+      setSupPhone("");
+      setSupGstin("");
+      await onRefresh();
+      onNotify("Supplier added to directory!");
+    }
+  };
+
+  const handleRecordPurchase = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const targetInvId = purInvId || inventory[0]?.id;
+    if (!targetInvId) {
+      onNotify("Add an ingredient first before recording a purchase");
+      return;
+    }
+    const res = await fetch("/api/inventory", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        action: "record_purchase",
+        inventoryId: Number(targetInvId),
+        supplierId: purSupId || suppliers[0]?.id || undefined,
+        quantity: Number(purQty),
+        unitCost: purCost ? Number(purCost) : undefined,
+        invoiceNumber: purInvoice,
+      }),
+    });
+    if (res.ok) {
+      setPurQty("");
+      setPurCost("");
+      setPurInvoice("");
+      await onRefresh();
+      onNotify("Purchase invoice recorded & stock updated!");
     }
   };
 
@@ -274,6 +346,142 @@ export function InventoryRecipesTab({
         </table>
       </div>
 
+      {/* Supplier Directory & Purchase Entries */}
+      <div className="grid gap-6 lg:grid-cols-2">
+        <section className="rounded-2xl border border-stone-200 bg-white p-5 space-y-4">
+          <h3 className="flex items-center gap-2 text-sm font-bold text-stone-900">
+            <Truck className="h-4 w-4 text-amber-800" />
+            Supplier Directory ({suppliers.length})
+          </h3>
+          <form
+            onSubmit={handleCreateSupplier}
+            className="grid gap-2 sm:grid-cols-2"
+          >
+            <input
+              required
+              value={supName}
+              onChange={(e) => setSupName(e.target.value)}
+              placeholder="Supplier / Vendor Name"
+              className="rounded-xl border border-stone-200 px-3 py-2 text-xs"
+            />
+            <input
+              value={supPhone}
+              onChange={(e) => setSupPhone(e.target.value)}
+              placeholder="Phone"
+              className="rounded-xl border border-stone-200 px-3 py-2 text-xs"
+            />
+            <input
+              value={supGstin}
+              onChange={(e) => setSupGstin(e.target.value)}
+              placeholder="GSTIN (Optional)"
+              className="rounded-xl border border-stone-200 px-3 py-2 text-xs uppercase"
+            />
+            <input
+              value={supCat}
+              onChange={(e) => setSupCat(e.target.value)}
+              placeholder="Category (Dairy, Coffee)"
+              className="rounded-xl border border-stone-200 px-3 py-2 text-xs"
+            />
+            <button
+              type="submit"
+              className="rounded-xl bg-stone-900 py-2 text-xs font-bold text-white sm:col-span-2"
+            >
+              Add Supplier
+            </button>
+          </form>
+
+          <div className="space-y-2 text-xs">
+            {suppliers.length === 0 ? (
+              <p className="text-stone-400">No suppliers added yet.</p>
+            ) : (
+              suppliers.map((s) => (
+                <div
+                  key={s.id}
+                  className="flex items-center justify-between rounded-xl border border-stone-100 bg-stone-50 px-3 py-2"
+                >
+                  <div>
+                    <p className="font-bold text-stone-900">{s.name}</p>
+                    <p className="text-[11px] text-stone-500">
+                      {s.category}
+                      {s.phone ? ` • ${s.phone}` : ""}
+                      {s.gstin ? ` • GSTIN ${s.gstin}` : ""}
+                    </p>
+                  </div>
+                  <span className="font-extrabold text-emerald-700">
+                    ₹{s.totalPurchases}
+                  </span>
+                </div>
+              ))
+            )}
+          </div>
+        </section>
+
+        <section className="rounded-2xl border border-stone-200 bg-white p-5 space-y-4">
+          <h3 className="flex items-center gap-2 text-sm font-bold text-stone-900">
+            <FileText className="h-4 w-4 text-amber-800" />
+            Record Purchase Entry (Stock-In)
+          </h3>
+          <form onSubmit={handleRecordPurchase} className="grid gap-2 sm:grid-cols-2">
+            <select
+              value={purInvId || inventory[0]?.id || ""}
+              onChange={(e) => setPurInvId(Number(e.target.value))}
+              className="rounded-xl border border-stone-200 px-3 py-2 text-xs"
+            >
+              {inventory.length === 0 ? (
+                <option value="">Add ingredient first</option>
+              ) : (
+                inventory.map((i) => (
+                  <option key={i.id} value={i.id}>
+                    {i.name} ({i.unit})
+                  </option>
+                ))
+              )}
+            </select>
+            <select
+              value={purSupId || suppliers[0]?.id || ""}
+              onChange={(e) => setPurSupId(Number(e.target.value))}
+              className="rounded-xl border border-stone-200 px-3 py-2 text-xs"
+            >
+              <option value="">Default / Direct Supplier</option>
+              {suppliers.map((s) => (
+                <option key={s.id} value={s.id}>
+                  {s.name}
+                </option>
+              ))}
+            </select>
+            <input
+              required
+              type="number"
+              step="0.01"
+              value={purQty}
+              onChange={(e) => setPurQty(e.target.value)}
+              placeholder="Quantity Purchased"
+              className="rounded-xl border border-stone-200 px-3 py-2 text-xs"
+            />
+            <input
+              type="number"
+              step="0.01"
+              value={purCost}
+              onChange={(e) => setPurCost(e.target.value)}
+              placeholder="Unit Cost ₹"
+              className="rounded-xl border border-stone-200 px-3 py-2 text-xs"
+            />
+            <input
+              value={purInvoice}
+              onChange={(e) => setPurInvoice(e.target.value)}
+              placeholder="Supplier Invoice # (e.g. INV-402)"
+              className="rounded-xl border border-stone-200 px-3 py-2 text-xs sm:col-span-2"
+            />
+            <button
+              type="submit"
+              className="rounded-xl bg-emerald-700 py-2 text-xs font-bold text-white sm:col-span-2"
+            >
+              Record Purchase & Restock
+            </button>
+          </form>
+        </section>
+      </div>
+
       {/* Recipes & Stock Movements */}
       <div className="grid gap-6 lg:grid-cols-2">
         <section className="rounded-2xl border border-stone-200 bg-white p-5">
@@ -320,22 +528,66 @@ export function InventoryRecipesTab({
           </form>
 
           <div className="mt-3 space-y-2 text-xs">
-            {recipes.map((r) => (
-              <div
-                key={r.menuItemId}
-                className="rounded-xl bg-stone-50 p-3 border border-stone-100"
-              >
-                <p className="font-bold text-stone-900">{r.menuItemName}</p>
-                <p className="mt-0.5 text-stone-600">
-                  {r.ingredients
-                    .map(
-                      (ing) =>
-                        `${ing.inventoryName}: ${ing.qtyPerServing} ${ing.unit}`
-                    )
-                    .join(" • ")}
-                </p>
-              </div>
-            ))}
+            {recipes.map((r) => {
+              const menuItem = menu.find((m) => m.id === r.menuItemId);
+              const sellingPrice = menuItem?.price || 0;
+              const recipeCost =
+                Math.round(
+                  r.ingredients.reduce((sum, ing) => {
+                    const invItem = inventory.find(
+                      (i) => i.id === ing.inventoryId
+                    );
+                    return sum + ing.qtyPerServing * (invItem?.costPerUnit || 0);
+                  }, 0) * 100
+                ) / 100;
+              const foodCostPct =
+                sellingPrice > 0
+                  ? Math.round((recipeCost / sellingPrice) * 100)
+                  : 0;
+              const marginRs = Math.round((sellingPrice - recipeCost) * 100) / 100;
+              const marginPct = sellingPrice > 0 ? Math.max(0, 100 - foodCostPct) : 0;
+
+              return (
+                <div
+                  key={r.menuItemId}
+                  className="rounded-xl bg-stone-50 p-3 border border-stone-100"
+                >
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <p className="font-bold text-stone-900">{r.menuItemName}</p>
+                    <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
+                      <span className="rounded-md bg-white px-2 py-0.5 font-semibold text-stone-700 border border-stone-200">
+                        Cost ₹{recipeCost} / Sell ₹{sellingPrice}
+                      </span>
+                      <span
+                        className={`rounded-md px-2 py-0.5 font-bold ${
+                          foodCostPct <= 35
+                            ? "bg-emerald-100 text-emerald-800"
+                            : foodCostPct <= 45
+                              ? "bg-amber-100 text-amber-900"
+                              : "bg-rose-100 text-rose-800"
+                        }`}
+                      >
+                        Food Cost {foodCostPct}% • Margin ₹{marginRs} ({marginPct}%)
+                      </span>
+                    </div>
+                  </div>
+                  <p className="mt-1 text-stone-600">
+                    {r.ingredients
+                      .map((ing) => {
+                        const invItem = inventory.find(
+                          (i) => i.id === ing.inventoryId
+                        );
+                        const lineCost =
+                          Math.round(
+                            ing.qtyPerServing * (invItem?.costPerUnit || 0) * 100
+                          ) / 100;
+                        return `${ing.inventoryName}: ${ing.qtyPerServing} ${ing.unit} (₹${lineCost})`;
+                      })
+                      .join(" • ")}
+                  </p>
+                </div>
+              );
+            })}
           </div>
         </section>
 

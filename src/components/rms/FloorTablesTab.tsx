@@ -3,6 +3,7 @@
 import { ArrowRightLeft, Clock, Link2, Plus, Printer, Users } from "lucide-react";
 import Link from "next/link";
 import { useState } from "react";
+import { CafeLogo } from "@/components/CafeLogo";
 import type { CafeSettings, TableInfo, TableStatus } from "@/lib/types";
 
 interface TableWithQr extends TableInfo {
@@ -363,9 +364,19 @@ export function FloorTablesTab({
                       alt={`QR for ${t.name}`}
                       className="mx-auto h-36 w-36 rounded-xl border border-stone-200"
                     />
-                    <p className="mt-1 text-[10px] font-semibold text-stone-600">
-                      {settings.cafeName} • Scan to Order
-                    </p>
+                    <div className="mt-1.5 flex items-center justify-center gap-1.5">
+                      {settings.logoUrl && (
+                        <CafeLogo
+                          logoUrl={settings.logoUrl}
+                          cafeName={settings.cafeName}
+                          className="h-5 w-5 rounded-md"
+                          iconClassName="h-3 w-3"
+                        />
+                      )}
+                      <p className="text-[10px] font-semibold text-stone-600">
+                        {settings.cafeName} • Scan to Order
+                      </p>
+                    </div>
                   </div>
                 )}
               </div>

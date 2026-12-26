@@ -1,9 +1,8 @@
 import { NextRequest, NextResponse } from "next/server";
 import QRCode from "qrcode";
-import { canAccess, getAdminSession } from "@/lib/auth";
+import { canAccess } from "@/lib/auth";
 import {
   editOrderItems,
-  ensureStoreReady,
   flushStoreToSupabase,
   getOrderById,
   getSettings,
@@ -15,6 +14,7 @@ import {
   updateOrderStatus,
 } from "@/lib/db";
 import { publishRealtime } from "@/lib/events";
+import { withTenantContext } from "@/lib/tenant";
 import type { DispatchStatus, OrderStatus } from "@/lib/types";
 
 export const dynamic = "force-dynamic";
@@ -24,19 +24,15 @@ export async function PATCH(
   context: { params: Promise<{ id: string }> }
 ) {
   try {
-    await ensureStoreReady();
     const { id } = await context.params;
     const orderId = Number(id);
     if (!Number.isFinite(orderId)) {
       return NextResponse.json({ error: "Invalid order id" }, { status: 400 });
     }
 
-    const existing = getOrderById(orderId);
-    if (!existing) {
-      return NextResponse.json({ error: "Order not found" }, { status: 404 });
-    }
-
     const body = (await req.json()) as {
+      cafeId?: string;
+      cafeSlug?: string;
       status?: OrderStatus;
       cancelReason?: string;
       customerCancel?: boolean;
@@ -66,7 +62,13 @@ export async function PATCH(
       };
     };
 
-    const session = await getAdminSession();
+    return await withTenantContext(
+      req,
+      async ({ session }) => {
+        const existing = getOrderById(orderId);
+        if (!existing) {
+          return NextResponse.json({ error: "Order not found" }, { status: 404 });
+        }
 
     const isAllowedCustomerCancel =
       !session &&
@@ -280,6 +282,9 @@ export async function PATCH(
 
     await flushStoreToSupabase();
     return NextResponse.json({ order: updated });
+      },
+      body.cafeSlug || body.cafeId
+    );
   } catch (err) {
     return NextResponse.json(
       { error: err instanceof Error ? err.message : "Failed to update order" },

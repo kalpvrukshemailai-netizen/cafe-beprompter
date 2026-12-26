@@ -1,15 +1,18 @@
 import { NextRequest, NextResponse } from "next/server";
-import { getAdminSession } from "@/lib/auth";
-import { ensureStoreReady, getActivityLogs } from "@/lib/db";
+import { getActivityLogs } from "@/lib/db";
+import { withTenantContext } from "@/lib/tenant";
 
 export const dynamic = "force-dynamic";
 
 export async function GET(req: NextRequest) {
-  await ensureStoreReady();
-  const session = await getAdminSession();
-  if (!session) {
-    return NextResponse.json({ error: "Staff login required" }, { status: 401 });
-  }
-  const outletId = req.nextUrl.searchParams.get("outletId") || undefined;
-  return NextResponse.json({ logs: getActivityLogs(outletId) });
+  return withTenantContext(req, async ({ session }) => {
+    if (!session) {
+      return NextResponse.json(
+        { error: "Staff login required" },
+        { status: 401 }
+      );
+    }
+    const outletId = req.nextUrl.searchParams.get("outletId") || undefined;
+    return NextResponse.json({ logs: getActivityLogs(outletId) });
+  });
 }

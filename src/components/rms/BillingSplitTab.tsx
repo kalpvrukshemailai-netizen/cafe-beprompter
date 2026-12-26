@@ -2,6 +2,7 @@
 
 import {
   CreditCard,
+  GitMerge,
   Printer,
   Receipt,
   RotateCcw,
@@ -9,10 +10,12 @@ import {
   Wallet,
 } from "lucide-react";
 import { useState } from "react";
-import type { CafeSettings, OrderRecord } from "@/lib/types";
+import { CafeLogo } from "@/components/CafeLogo";
+import type { CafeSettings, OrderRecord, Outlet } from "@/lib/types";
 
 interface BillingSplitTabProps {
   settings: CafeSettings;
+  activeOutlet?: Outlet;
   orders: OrderRecord[];
   canRefund: boolean;
   onRefresh: () => Promise<void>;
@@ -21,6 +24,7 @@ interface BillingSplitTabProps {
 
 export function BillingSplitTab({
   settings,
+  activeOutlet,
   orders,
   canRefund,
   onRefresh,
@@ -39,6 +43,8 @@ export function BillingSplitTab({
   const [payMethod, setPayMethod] = useState<"upi" | "cash" | "card">("upi");
   const [refundAmt, setRefundAmt] = useState("");
   const [refundReason, setRefundReason] = useState("");
+  const [mergeIds, setMergeIds] = useState<number[]>([]);
+  const [merging, setMerging] = useState(false);
 
   const activeOrder =
     billableOrders.find((o) => o.id === selectedOrderId) || billableOrders[0];
@@ -54,6 +60,10 @@ export function BillingSplitTab({
   const remainingDue = Math.max(
     0,
     activeOrder.totalAmount - activeOrder.paidAmount
+  );
+
+  const mergeCandidates = billableOrders.filter(
+    (o) => o.id !== activeOrder.id && o.paymentStatus !== "paid"
   );
 
   const selectedItemsRaw = activeOrder.items
@@ -108,6 +118,33 @@ export function BillingSplitTab({
     );
   };
 
+  const handleMergeBills = async () => {
+    if (mergeIds.length === 0 || merging) return;
+    setMerging(true);
+    try {
+      const res = await fetch("/api/orders/merge", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          primaryOrderId: activeOrder.id,
+          secondaryOrderIds: mergeIds,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        onNotify(data.error || "Could not merge bills");
+        return;
+      }
+      setMergeIds([]);
+      await onRefresh();
+      onNotify(
+        `Merged ${mergeIds.length} bill(s) into ${data.order.orderNumber} (New total ₹${data.order.totalAmount})`
+      );
+    } finally {
+      setMerging(false);
+    }
+  };
+
   const handleRefund = async (e: React.FormEvent) => {
     e.preventDefault();
     const amt = Number(refundAmt || activeOrder.paidAmount);
@@ -142,7 +179,10 @@ export function BillingSplitTab({
           {billableOrders.map((o) => (
             <button
               key={o.id}
-              onClick={() => setSelectedOrderId(o.id)}
+              onClick={() => {
+                setSelectedOrderId(o.id);
+                setMergeIds([]);
+              }}
               className={`w-full rounded-2xl border p-3.5 text-left transition ${
                 o.id === activeOrder.id
                   ? "border-amber-700 bg-amber-50/70 shadow-xs"
@@ -175,42 +215,87 @@ export function BillingSplitTab({
         </div>
       </div>
 
-      {/* Right: Digital Receipt, Split Calculator & Mixed Settlement */}
+      {/* Right: 80mm Thermal GST Receipt, Merge Bills, Split Calculator & Settlement */}
       <div className="space-y-5 lg:col-span-8">
-        <section className="rounded-2xl border border-stone-200 bg-white p-5 shadow-xs">
-          <div className="flex flex-wrap items-start justify-between gap-3 border-b border-stone-100 pb-4">
-            <div>
+        <section className="thermal-receipt-80mm rounded-2xl border border-stone-200 bg-white p-5 shadow-xs">
+          <div className="flex flex-wrap items-start justify-between gap-3 border-b border-dashed border-stone-300 pb-4">
+            <div className="flex items-start gap-3">
+              {settings.logoUrl && (
+                <CafeLogo
+                  logoUrl={settings.logoUrl}
+                  cafeName={settings.cafeName}
+                  className="h-11 w-11 rounded-xl"
+                  iconClassName="h-5 w-5"
+                />
+              )}
+              <div>
               <p className="text-[11px] font-bold uppercase tracking-wider text-amber-800">
-                {settings.cafeName} • Digital Tax Invoice
+                {activeOutlet?.name || settings.cafeName} • GST Tax Invoice
               </p>
-              <h3 className="text-lg font-extrabold text-stone-900">
+              {activeOutlet?.address && (
+                <p className="text-[11px] text-stone-500">
+                  {activeOutlet.address}, {activeOutlet.city}
+                  {activeOutlet.phone ? ` • ${activeOutlet.phone}` : ""}
+                </p>
+              )}
+              {activeOutlet?.gstin && (
+                <p className="text-[11px] font-semibold text-stone-700">
+                  GSTIN: {activeOutlet.gstin}
+                </p>
+              )}
+              <h3 className="mt-1 text-lg font-extrabold text-stone-900">
                 {activeOrder.orderNumber} ({activeOrder.tableName})
               </h3>
               <p className="text-xs text-stone-500">
-                Guest: {activeOrder.customerName} •{" "}
+                {activeOrder.orderType === "takeaway" ? "PARCEL" : activeOrder.orderType.toUpperCase()} • Guest: {activeOrder.customerName} •{" "}
                 {new Date(activeOrder.createdAt).toLocaleString()}
               </p>
+              </div>
             </div>
-            <button
-              onClick={() => window.print()}
-              className="no-print inline-flex items-center gap-1.5 rounded-xl border border-stone-300 px-3 py-2 text-xs font-bold text-stone-800 hover:bg-stone-50"
-            >
-              <Printer className="h-3.5 w-3.5" /> Print Receipt
-            </button>
+            <div className="no-print flex flex-wrap gap-2">
+              <button
+                onClick={async () => {
+                  const res = await fetch("/api/print-jobs", {
+                    method: "POST",
+                    headers: { "Content-Type": "application/json" },
+                    body: JSON.stringify({
+                      orderId: activeOrder.id,
+                      jobType: "receipt",
+                      targetPrinter: "counter",
+                    }),
+                  });
+                  if (res.ok) {
+                    onNotify(
+                      `Queued thermal receipt for ${activeOrder.orderNumber} (Print Bridge)`
+                    );
+                  }
+                }}
+                className="inline-flex items-center gap-1.5 rounded-xl bg-amber-800 px-3 py-2 text-xs font-bold text-white hover:bg-amber-900"
+              >
+                <Printer className="h-3.5 w-3.5" /> Queue Thermal Print
+              </button>
+              <button
+                onClick={() => window.print()}
+                className="inline-flex items-center gap-1.5 rounded-xl border border-stone-300 px-3 py-2 text-xs font-bold text-stone-800 hover:bg-stone-50"
+              >
+                <Printer className="h-3.5 w-3.5" /> Print 80mm Bill
+              </button>
+            </div>
           </div>
 
           <div className="mt-4 space-y-2 text-xs">
             {activeOrder.items.map((line) => (
               <div key={line.id} className="flex justify-between">
                 <span className="font-medium text-stone-800">
-                  {line.quantity}× {line.itemName}
+                  {line.itemNumber ? `#${line.itemNumber} • ` : ""}
+                  {line.quantity}× {line.itemName} (@₹{line.unitPrice})
                 </span>
-                <span className="font-semibold">₹{line.lineTotal}</span>
+                <span className="font-semibold">₹{line.lineTotal.toFixed(2)}</span>
               </div>
             ))}
           </div>
 
-          <div className="mt-4 space-y-1 border-t border-stone-100 pt-3 text-xs text-stone-600">
+          <div className="mt-4 space-y-1 border-t border-dashed border-stone-300 pt-3 text-xs text-stone-600">
             <div className="flex justify-between">
               <span>Subtotal</span>
               <span>₹{activeOrder.subtotal.toFixed(2)}</span>
@@ -222,17 +307,19 @@ export function BillingSplitTab({
               </div>
             )}
             <div className="flex justify-between">
-              <span>CGST + SGST ({settings.gstRate}%)</span>
-              <span>
-                ₹{(activeOrder.cgstAmount + activeOrder.sgstAmount).toFixed(2)}
-              </span>
+              <span>CGST ({settings.gstRate / 2}%)</span>
+              <span>₹{activeOrder.cgstAmount.toFixed(2)}</span>
+            </div>
+            <div className="flex justify-between">
+              <span>SGST ({settings.gstRate / 2}%)</span>
+              <span>₹{activeOrder.sgstAmount.toFixed(2)}</span>
             </div>
             <div className="flex justify-between">
               <span>Service Charge</span>
               <span>₹{activeOrder.serviceChargeAmount.toFixed(2)}</span>
             </div>
-            <div className="flex justify-between border-t border-stone-200 pt-2 text-sm font-extrabold text-stone-900">
-              <span>Bill Total</span>
+            <div className="flex justify-between border-t border-dashed border-stone-300 pt-2 text-sm font-extrabold text-stone-900">
+              <span>Grand Total</span>
               <span>₹{activeOrder.totalAmount}</span>
             </div>
             <div className="flex justify-between text-xs font-bold text-emerald-700">
@@ -243,8 +330,74 @@ export function BillingSplitTab({
               <span>Balance Remaining</span>
               <span>₹{remainingDue}</span>
             </div>
+            <p className="pt-2 text-center text-[10px] text-stone-400">
+              Thank you for dining with {settings.cafeName} • Powered by{" "}
+              {settings.poweredBy}
+            </p>
           </div>
         </section>
+
+        {/* Merge Separate Bills into Active Invoice */}
+        {mergeCandidates.length > 0 && (
+          <section className="no-print rounded-2xl border border-stone-200 bg-white p-5 space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h4 className="flex items-center gap-1.5 text-sm font-bold text-stone-900">
+                <GitMerge className="h-4 w-4 text-amber-800" />
+                Merge Bills into {activeOrder.orderNumber}
+              </h4>
+              <span className="text-[11px] text-stone-500">
+                Combine multiple table/walk-in orders into one GST bill
+              </span>
+            </div>
+            <div className="grid gap-2 sm:grid-cols-2">
+              {mergeCandidates.map((cand) => {
+                const checked = mergeIds.includes(cand.id);
+                return (
+                  <label
+                    key={cand.id}
+                    className={`flex cursor-pointer items-center justify-between rounded-xl border px-3 py-2 text-xs ${
+                      checked
+                        ? "border-amber-700 bg-amber-50"
+                        : "border-stone-200 bg-stone-50"
+                    }`}
+                  >
+                    <span className="flex items-center gap-2">
+                      <input
+                        type="checkbox"
+                        checked={checked}
+                        onChange={() =>
+                          setMergeIds((prev) =>
+                            checked
+                              ? prev.filter((id) => id !== cand.id)
+                              : [...prev, cand.id]
+                          )
+                        }
+                        className="accent-amber-800"
+                      />
+                      <span>
+                        <strong>{cand.orderNumber}</strong> ({cand.tableCode}) •{" "}
+                        {cand.customerName}
+                      </span>
+                    </span>
+                    <span className="font-bold">₹{cand.totalAmount}</span>
+                  </label>
+                );
+              })}
+            </div>
+            {mergeIds.length > 0 && (
+              <button
+                type="button"
+                disabled={merging}
+                onClick={handleMergeBills}
+                className="rounded-xl bg-stone-900 px-4 py-2 text-xs font-bold text-white hover:bg-stone-800 disabled:opacity-50"
+              >
+                {merging
+                  ? "Merging..."
+                  : `Merge ${mergeIds.length} Selected Bill(s) into ${activeOrder.orderNumber}`}
+              </button>
+            )}
+          </section>
+        )}
 
         {/* Split & Partial / Mixed Payment Controls */}
         {remainingDue > 0 && (
@@ -378,7 +531,7 @@ export function BillingSplitTab({
         )}
 
         {/* Payment Ledger & Refunds */}
-        <section className="rounded-2xl border border-stone-200 bg-white p-5">
+        <section className="no-print rounded-2xl border border-stone-200 bg-white p-5">
           <h4 className="flex items-center gap-1.5 text-sm font-bold text-stone-900">
             <Receipt className="h-4 w-4 text-amber-800" />
             Payment Attempts, Partial Receipts & Refunds
@@ -415,7 +568,7 @@ export function BillingSplitTab({
           {canRefund && activeOrder.paidAmount > 0 && (
             <form
               onSubmit={handleRefund}
-              className="no-print mt-4 flex flex-wrap gap-2 border-t border-stone-100 pt-3"
+              className="mt-4 flex flex-wrap gap-2 border-t border-stone-100 pt-3"
             >
               <input
                 type="number"

@@ -1,38 +1,39 @@
 import { NextRequest, NextResponse } from "next/server";
-import { getAdminSession } from "@/lib/auth";
 import {
   createWaitlistEntry,
-  ensureStoreReady,
   flushStoreToSupabase,
   getWaitlist,
   logActivity,
   updateWaitlistEntry,
 } from "@/lib/db";
 import { publishRealtime } from "@/lib/events";
+import { withTenantContext } from "@/lib/tenant";
 import type { WaitlistEntry } from "@/lib/types";
 
 export const dynamic = "force-dynamic";
 
 export async function GET(req: NextRequest) {
-  await ensureStoreReady();
-  const session = await getAdminSession();
-  if (!session) {
-    return NextResponse.json({ error: "Staff login required" }, { status: 401 });
-  }
-  const outletId = req.nextUrl.searchParams.get("outletId") || undefined;
-  return NextResponse.json({ waitlist: getWaitlist(outletId) });
-}
-
-export async function POST(req: NextRequest) {
-  try {
-    await ensureStoreReady();
-    const session = await getAdminSession();
+  return withTenantContext(req, async ({ session }) => {
     if (!session) {
       return NextResponse.json(
         { error: "Staff login required" },
         { status: 401 }
       );
     }
+    const outletId = req.nextUrl.searchParams.get("outletId") || undefined;
+    return NextResponse.json({ waitlist: getWaitlist(outletId) });
+  });
+}
+
+export async function POST(req: NextRequest) {
+  try {
+    return await withTenantContext(req, async ({ session }) => {
+      if (!session) {
+        return NextResponse.json(
+          { error: "Staff login required" },
+          { status: 401 }
+        );
+      }
     const body = (await req.json()) as {
       outletId?: string;
       guestName: string;
@@ -60,6 +61,7 @@ export async function POST(req: NextRequest) {
     publishRealtime("waitlist_updated");
     await flushStoreToSupabase();
     return NextResponse.json({ entry }, { status: 201 });
+    });
   } catch (err) {
     return NextResponse.json(
       { error: err instanceof Error ? err.message : "Failed to add to queue" },
@@ -70,14 +72,13 @@ export async function POST(req: NextRequest) {
 
 export async function PATCH(req: NextRequest) {
   try {
-    await ensureStoreReady();
-    const session = await getAdminSession();
-    if (!session) {
-      return NextResponse.json(
-        { error: "Staff login required" },
-        { status: 401 }
-      );
-    }
+    return await withTenantContext(req, async ({ session }) => {
+      if (!session) {
+        return NextResponse.json(
+          { error: "Staff login required" },
+          { status: 401 }
+        );
+      }
     const body = (await req.json()) as {
       id: number;
       status: WaitlistEntry["status"];
@@ -112,6 +113,7 @@ export async function PATCH(req: NextRequest) {
     publishRealtime("table_updated", entry.tableCode || undefined);
     await flushStoreToSupabase();
     return NextResponse.json({ entry });
+    });
   } catch (err) {
     return NextResponse.json(
       { error: err instanceof Error ? err.message : "Failed to update waitlist" },

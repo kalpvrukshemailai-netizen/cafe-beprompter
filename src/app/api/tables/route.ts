@@ -1,61 +1,63 @@
 import { NextRequest, NextResponse } from "next/server";
 import QRCode from "qrcode";
-import { getAdminSession } from "@/lib/auth";
 import {
   combineTables,
   createTable,
-  ensureStoreReady,
   flushStoreToSupabase,
   getTables,
   logActivity,
   moveTableOrders,
 } from "@/lib/db";
 import { publishRealtime } from "@/lib/events";
+import { withTenantContext } from "@/lib/tenant";
 
 export const dynamic = "force-dynamic";
 
 export async function GET(req: NextRequest) {
-  await ensureStoreReady();
-  const outletId = req.nextUrl.searchParams.get("outletId") || undefined;
-  const tables = getTables(outletId);
-  const includeQr = req.nextUrl.searchParams.get("includeQr") === "1";
-  const origin =
-    req.nextUrl.searchParams.get("origin") ||
-    req.headers.get("origin") ||
-    `${req.nextUrl.protocol}//${req.nextUrl.host}`;
+  return withTenantContext(req, async ({ cafeId, cafeSlug }) => {
+    const outletId = req.nextUrl.searchParams.get("outletId") || undefined;
+    const tables = getTables(outletId);
+    const includeQr = req.nextUrl.searchParams.get("includeQr") === "1";
+    const origin =
+      req.nextUrl.searchParams.get("origin") ||
+      req.headers.get("origin") ||
+      `${req.nextUrl.protocol}//${req.nextUrl.host}`;
 
-  if (!includeQr) {
-    return NextResponse.json({ tables });
-  }
+    if (!includeQr) {
+      return NextResponse.json({ tables });
+    }
 
-  const withQr = await Promise.all(
-    tables.map(async (t) => {
-      const url = `${origin}/t/${t.code}`;
-      const qrDataUrl = await QRCode.toDataURL(url, {
-        width: 280,
-        margin: 2,
-        color: {
-          dark: "#1c1917",
-          light: "#fffdf9",
-        },
-      });
-      return { ...t, url, qrDataUrl };
-    })
-  );
+    const withQr = await Promise.all(
+      tables.map(async (t) => {
+        const url =
+          cafeId === "default"
+            ? `${origin}/t/${t.code}`
+            : `${origin}/c/${cafeSlug}/t/${t.code}`;
+        const qrDataUrl = await QRCode.toDataURL(url, {
+          width: 280,
+          margin: 2,
+          color: {
+            dark: "#1c1917",
+            light: "#fffdf9",
+          },
+        });
+        return { ...t, url, qrDataUrl };
+      })
+    );
 
-  return NextResponse.json({ tables: withQr });
+    return NextResponse.json({ tables: withQr });
+  });
 }
 
 export async function POST(req: NextRequest) {
   try {
-    await ensureStoreReady();
-    const session = await getAdminSession();
-    if (!session) {
-      return NextResponse.json(
-        { error: "Staff login required" },
-        { status: 401 }
-      );
-    }
+    return await withTenantContext(req, async ({ session }) => {
+      if (!session) {
+        return NextResponse.json(
+          { error: "Staff login required" },
+          { status: 401 }
+        );
+      }
 
     const body = (await req.json()) as {
       action?: "create" | "move" | "combine";
@@ -115,6 +117,7 @@ export async function POST(req: NextRequest) {
     publishRealtime("table_updated", table.code, { status: table.status });
     await flushStoreToSupabase();
     return NextResponse.json({ table }, { status: 201 });
+    });
   } catch (err) {
     return NextResponse.json(
       { error: err instanceof Error ? err.message : "Table operation failed" },

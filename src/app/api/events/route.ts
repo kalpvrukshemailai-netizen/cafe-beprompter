@@ -1,13 +1,21 @@
 import { NextRequest } from "next/server";
 import { subscribeRealtime } from "@/lib/events";
+import { resolveTenantContext } from "@/lib/tenant";
 
 export const dynamic = "force-dynamic";
 
 export async function GET(req: NextRequest) {
   const tableFilter = req.nextUrl.searchParams.get("tableCode")?.toUpperCase();
   const includeQueue = req.nextUrl.searchParams.get("includeQueue") === "1";
-  const encoder = new TextEncoder();
+  let cafeId = "default";
+  try {
+    const tenant = await resolveTenantContext(req);
+    cafeId = tenant.cafeId;
+  } catch {
+    cafeId = "default";
+  }
 
+  const encoder = new TextEncoder();
   let cleanup: (() => void) | null = null;
 
   const stream = new ReadableStream({
@@ -22,7 +30,7 @@ export async function GET(req: NextRequest) {
         }
       };
 
-      send({ type: "connected", timestamp: new Date().toISOString() });
+      send({ type: "connected", cafeId, timestamp: new Date().toISOString() });
 
       const unsubscribe = subscribeRealtime((event) => {
         const isQueueEvent =
@@ -36,7 +44,7 @@ export async function GET(req: NextRequest) {
           return;
         }
         send(event);
-      });
+      }, cafeId);
 
       const heartbeat = setInterval(() => {
         try {

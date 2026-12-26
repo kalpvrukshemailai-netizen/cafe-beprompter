@@ -1,11 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
-import { getAdminSession } from "@/lib/auth";
-import {
-  ensureStoreReady,
-  flushStoreToSupabase,
-  updateWaiterCallStatus,
-} from "@/lib/db";
+import { flushStoreToSupabase, updateWaiterCallStatus } from "@/lib/db";
 import { publishRealtime } from "@/lib/events";
+import { withTenantContext } from "@/lib/tenant";
 import type { WaiterCallStatus } from "@/lib/types";
 
 export const dynamic = "force-dynamic";
@@ -15,14 +11,13 @@ export async function PATCH(
   context: { params: Promise<{ id: string }> }
 ) {
   try {
-    await ensureStoreReady();
-    const session = await getAdminSession();
-    if (!session) {
-      return NextResponse.json(
-        { error: "Admin login required" },
-        { status: 401 }
-      );
-    }
+    return await withTenantContext(req, async ({ session }) => {
+      if (!session) {
+        return NextResponse.json(
+          { error: "Admin login required" },
+          { status: 401 }
+        );
+      }
     const { id } = await context.params;
     const callId = Number(id);
     if (!Number.isFinite(callId)) {
@@ -42,6 +37,7 @@ export async function PATCH(
     });
     await flushStoreToSupabase();
     return NextResponse.json({ waiterCall: updated });
+    });
   } catch (err) {
     return NextResponse.json(
       { error: err instanceof Error ? err.message : "Failed to update call" },

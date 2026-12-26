@@ -9,6 +9,7 @@ import {
   Flame,
   Layers,
   Package,
+  Printer,
   Timer,
   Utensils,
 } from "lucide-react";
@@ -146,6 +147,30 @@ export function KdsTab({
     }
   };
 
+  const handlePrintKot = async (orderId: number, orderNumber: string) => {
+    setBusyOrderId(orderId);
+    try {
+      const res = await fetch("/api/print-jobs", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          orderId,
+          jobType: "kot",
+          targetPrinter: "kitchen",
+        }),
+      });
+      if (res.ok) {
+        await onRefresh();
+        onNotify(`KOT queued for kitchen printer (${orderNumber}).`);
+      } else {
+        const d = await res.json().catch(() => ({}));
+        onNotify(d.error || "Could not queue KOT print job");
+      }
+    } finally {
+      setBusyOrderId(null);
+    }
+  };
+
   return (
     <div className="space-y-5">
       {/* Kitchen Queue Summary Header */}
@@ -162,6 +187,14 @@ export function KdsTab({
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
+            <Link
+              href="/display"
+              target="_blank"
+              className="inline-flex items-center gap-1 rounded-xl border border-amber-300 bg-amber-50 px-3 py-2 text-xs font-bold text-amber-950 hover:bg-amber-100"
+            >
+              <ExternalLink className="h-3.5 w-3.5" />
+              Token Display TV
+            </Link>
             {!standalone && (
               <Link
                 href="/kds"
@@ -549,6 +582,11 @@ export function KdsTab({
                             >
                               <div className="flex items-center justify-between font-bold text-stone-900">
                                 <span className="text-sm">
+                                  {line.itemNumber && (
+                                    <span className="mr-1.5 rounded bg-stone-200 px-1.5 py-0.5 font-mono text-[11px] font-extrabold text-stone-800">
+                                      #{line.itemNumber}
+                                    </span>
+                                  )}
                                   {line.quantity}× {line.itemName}
                                 </span>
                                 <span className="rounded bg-white px-1.5 py-0.5 text-[10px] uppercase text-stone-500">
@@ -574,7 +612,19 @@ export function KdsTab({
                       </div>
 
                       {/* Clear Action Buttons with Prominent Done */}
-                      <div className="mt-4 flex gap-2 border-t border-stone-100 pt-3">
+                      <div className="mt-4 flex flex-wrap gap-2 border-t border-stone-100 pt-3">
+                        <button
+                          type="button"
+                          disabled={busyOrderId === order.id}
+                          onClick={() =>
+                            handlePrintKot(order.id, order.orderNumber)
+                          }
+                          title="Queue thermal KOT for kitchen printer"
+                          className="inline-flex items-center justify-center gap-1 rounded-xl border border-stone-300 bg-white px-2.5 py-2.5 text-xs font-bold text-stone-700 hover:bg-stone-50 disabled:opacity-50"
+                        >
+                          <Printer className="h-3.5 w-3.5" />
+                          KOT
+                        </button>
                         {order.status === "new" && (
                           <>
                             <button
@@ -601,10 +651,10 @@ export function KdsTab({
                             type="button"
                             disabled={busyOrderId === order.id}
                             onClick={() => handleStatus(order.id, "ready")}
-                            className="inline-flex w-full items-center justify-center gap-1.5 rounded-xl bg-emerald-700 py-3 text-sm font-extrabold text-white shadow-xs hover:bg-emerald-800 disabled:opacity-50"
+                            className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-xl bg-emerald-700 py-2.5 text-sm font-extrabold text-white shadow-xs hover:bg-emerald-800 disabled:opacity-50"
                           >
                             <CheckCircle2 className="h-4 w-4" />
-                            Done — Mark Order Ready
+                            Done — Ready
                           </button>
                         )}
                       </div>

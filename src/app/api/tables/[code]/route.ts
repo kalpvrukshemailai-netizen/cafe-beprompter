@@ -1,7 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { getAdminSession } from "@/lib/auth";
 import {
-  ensureStoreReady,
   flushStoreToSupabase,
   getMenuItems,
   getOrders,
@@ -13,16 +11,17 @@ import {
 } from "@/lib/db";
 import { publishRealtime } from "@/lib/events";
 import { computeKitchenQueue } from "@/lib/queue";
+import { withTenantContext } from "@/lib/tenant";
 import type { TableStatus } from "@/lib/types";
 
 export const dynamic = "force-dynamic";
 
 export async function GET(
-  _req: NextRequest,
+  req: NextRequest,
   context: { params: Promise<{ code: string }> }
 ) {
-  await ensureStoreReady();
-  const { code } = await context.params;
+  return withTenantContext(req, async () => {
+    const { code } = await context.params;
   const upper = code.toUpperCase();
   const table =
     upper === "COUNTER"
@@ -100,20 +99,20 @@ export async function GET(
       positionsByOrderId,
     },
   });
+  });
 }
 
 export async function PATCH(
   req: NextRequest,
   context: { params: Promise<{ code: string }> }
 ) {
-  await ensureStoreReady();
-  const session = await getAdminSession();
-  if (!session) {
-    return NextResponse.json(
-      { error: "Staff login required" },
-      { status: 401 }
-    );
-  }
+  return withTenantContext(req, async ({ session }) => {
+    if (!session) {
+      return NextResponse.json(
+        { error: "Staff login required" },
+        { status: 401 }
+      );
+    }
   const { code } = await context.params;
   const body = (await req.json()) as {
     status?: TableStatus;
@@ -144,4 +143,5 @@ export async function PATCH(
   publishRealtime("table_updated", table.code, { status: table.status });
   await flushStoreToSupabase();
   return NextResponse.json({ table });
+  });
 }

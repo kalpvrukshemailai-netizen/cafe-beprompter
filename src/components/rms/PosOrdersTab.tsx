@@ -60,6 +60,7 @@ export function PosOrdersTab({
   const [posDiscount, setPosDiscount] = useState("");
   const [posDiscountReason, setPosDiscountReason] = useState("");
   const [posCoupon, setPosCoupon] = useState("");
+  const [posItemQuery, setPosItemQuery] = useState("");
   const [posLines, setPosLines] = useState<
     { menuItem: MenuItem; quantity: number; note: string }[]
   >([]);
@@ -377,11 +378,51 @@ export function PosOrdersTab({
               />
             )}
 
-            <p className="text-[11px] font-bold uppercase text-stone-500">
-              Tap Menu Items to Add
-            </p>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <p className="text-[11px] font-bold uppercase text-stone-500">
+                Tap Menu Items or Enter Item #
+              </p>
+              <input
+                type="text"
+                value={posItemQuery}
+                onChange={(e) => setPosItemQuery(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter") {
+                    e.preventDefault();
+                    const raw = posItemQuery.trim().replace(/^#/, "").toLowerCase();
+                    if (!raw) return;
+                    const exact =
+                      menu.find(
+                        (m) =>
+                          m.isAvailable &&
+                          (m.itemNumber || String(m.id)).toLowerCase() === raw
+                      ) ||
+                      menu.find(
+                        (m) =>
+                          m.isAvailable &&
+                          m.name.toLowerCase().includes(raw)
+                      );
+                    if (exact) {
+                      addToPosCart(exact);
+                      setPosItemQuery("");
+                    }
+                  }
+                }}
+                placeholder="Type # (e.g. 101) + Enter or filter..."
+                className="w-56 rounded-lg border border-stone-200 bg-white px-2.5 py-1 text-xs"
+              />
+            </div>
             <div className="grid max-h-60 grid-cols-2 gap-2 overflow-y-auto sm:grid-cols-3">
-              {menu.map((m) => (
+              {menu
+                .filter((m) => {
+                  const q = posItemQuery.trim().replace(/^#/, "").toLowerCase();
+                  if (!q) return true;
+                  return (
+                    (m.itemNumber || String(m.id)).toLowerCase().includes(q) ||
+                    m.name.toLowerCase().includes(q)
+                  );
+                })
+                .map((m) => (
                 <button
                   key={m.id}
                   type="button"
@@ -393,9 +434,16 @@ export function PosOrdersTab({
                       : "border-stone-100 bg-stone-100 opacity-50"
                   }`}
                 >
-                  <p className="truncate font-bold text-stone-900">{m.name}</p>
-                  <p className="text-[11px] text-amber-800 font-semibold">
-                    ₹{m.price}
+                  <div className="flex items-center justify-between gap-1">
+                    <span className="rounded bg-stone-200/80 px-1.5 py-0.5 font-mono text-[10px] font-extrabold text-stone-800">
+                      #{m.itemNumber || m.id}
+                    </span>
+                    <span className="text-[11px] font-bold text-amber-800">
+                      ₹{m.price}
+                    </span>
+                  </div>
+                  <p className="mt-1 truncate font-bold text-stone-900">
+                    {m.name}
                   </p>
                 </button>
               ))}
@@ -418,6 +466,9 @@ export function PosOrdersTab({
                       className="flex items-center justify-between gap-2 rounded-lg bg-white px-2.5 py-1.5 text-xs border border-stone-200"
                     >
                       <span className="truncate font-semibold">
+                        <span className="mr-1 font-mono text-[11px] text-stone-500">
+                          #{l.menuItem.itemNumber || l.menuItem.id}
+                        </span>
                         {l.quantity}× {l.menuItem.name}
                       </span>
                       <div className="flex items-center gap-1.5">

@@ -17,6 +17,7 @@ interface QrScannerProps {
   tables: TableInfo[];
   onDetectedCode?: (tableCode: string) => void;
   compact?: boolean;
+  basePath?: string;
 }
 
 function extractTableCode(rawText: string, validCodes: string[]): string | null {
@@ -43,6 +44,7 @@ export function QrScanner({
   tables,
   onDetectedCode,
   compact = false,
+  basePath = "",
 }: QrScannerProps) {
   const router = useRouter();
   const videoRef = useRef<HTMLVideoElement | null>(null);
@@ -74,7 +76,7 @@ export function QrScanner({
         if (onDetectedCode) {
           onDetectedCode(code);
         } else {
-          router.push(`/t/${encodeURIComponent(code)}`);
+          router.push(`${basePath}/t/${encodeURIComponent(code)}`);
         }
         return true;
       }
@@ -90,7 +92,7 @@ export function QrScanner({
         if (onDetectedCode) {
           onDetectedCode("COUNTER");
         } else {
-          router.push("/menu");
+          router.push(`${basePath}/menu`);
         }
         return true;
       }
@@ -100,7 +102,7 @@ export function QrScanner({
       );
       return false;
     },
-    [onDetectedCode, router, stopCamera, validCodes]
+    [basePath, onDetectedCode, router, stopCamera, validCodes]
   );
 
   const startCamera = useCallback(async () => {
@@ -358,7 +360,7 @@ export function QrScanner({
                   stopCamera();
                   onDetectedCode(t.code);
                 } else {
-                  router.push(`/t/${t.code}`);
+                  router.push(`${basePath}/t/${t.code}`);
                 }
               }}
               className="rounded-lg border border-stone-200 bg-stone-50 px-2 py-1.5 text-center text-[11px] font-bold text-stone-700 transition hover:border-amber-700 hover:bg-amber-50 hover:text-amber-900 active:scale-95 sm:px-2.5 sm:py-1"

@@ -7,22 +7,31 @@ import {
   Bell,
   Boxes,
   CalendarClock,
+  CheckCircle2,
   ChefHat,
+  ChevronDown,
+  ChevronUp,
   Coffee,
   CreditCard,
   ExternalLink,
   Laptop,
   LayoutGrid,
   LogOut,
+  Printer,
+  QrCode,
+  Rocket,
   Settings,
   ShieldCheck,
-  Store,
+  Trash2,
+  Tv,
+  Upload,
   Users,
   UtensilsCrossed,
 } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useState } from "react";
+import { CafeLogo } from "./CafeLogo";
 import { BillingSplitTab } from "./rms/BillingSplitTab";
 import { CrmLoyaltyTab } from "./rms/CrmLoyaltyTab";
 import { FloorTablesTab } from "./rms/FloorTablesTab";
@@ -47,12 +56,14 @@ import type {
   OrderStatus,
   Outlet,
   PetpoojaSyncLog,
+  PrintJobRecord,
   PromoCampaignLog,
   RecipeMapping,
   ReservationRecord,
   StaffAccount,
   StaffRole,
   StockMovement,
+  SupplierRecord,
   TableInfo,
   WaiterCallRecord,
   WaitlistEntry,
@@ -95,6 +106,7 @@ interface DashboardClientProps {
   initialReservations: ReservationRecord[];
   initialWaitlist: WaitlistEntry[];
   initialInventory: InventoryItem[];
+  initialSuppliers?: SupplierRecord[];
   initialRecipes: RecipeMapping[];
   initialMovements: StockMovement[];
   initialCoupons: CouponRecord[];
@@ -105,6 +117,7 @@ interface DashboardClientProps {
   initialFeedback: FeedbackRecord[];
   initialCustomers: CustomerProfile[];
   initialLogs: PetpoojaSyncLog[];
+  initialPrintJobs?: PrintJobRecord[];
 }
 
 const ROLE_ALLOWED_TABS: Record<StaffRole, RmsTabId[]> = {
@@ -154,6 +167,7 @@ export function DashboardClient({
   initialReservations,
   initialWaitlist,
   initialInventory,
+  initialSuppliers = [],
   initialRecipes,
   initialMovements,
   initialCoupons,
@@ -164,6 +178,7 @@ export function DashboardClient({
   initialFeedback,
   initialCustomers,
   initialLogs,
+  initialPrintJobs = [],
 }: DashboardClientProps) {
   const router = useRouter();
   const allowedTabs = ROLE_ALLOWED_TABS[currentUser.role] || ["pos"];
@@ -187,6 +202,8 @@ export function DashboardClient({
     useState<ReservationRecord[]>(initialReservations);
   const [waitlist, setWaitlist] = useState<WaitlistEntry[]>(initialWaitlist);
   const [inventory, setInventory] = useState<InventoryItem[]>(initialInventory);
+  const [suppliers, setSuppliers] =
+    useState<SupplierRecord[]>(initialSuppliers);
   const [recipes, setRecipes] = useState<RecipeMapping[]>(initialRecipes);
   const [movements, setMovements] =
     useState<StockMovement[]>(initialMovements);
@@ -204,6 +221,9 @@ export function DashboardClient({
   const [customers, setCustomers] =
     useState<CustomerProfile[]>(initialCustomers);
   const [logs, setLogs] = useState<PetpoojaSyncLog[]>(initialLogs);
+  const [printJobs, setPrintJobs] =
+    useState<PrintJobRecord[]>(initialPrintJobs);
+  const [showLaunchpad, setShowLaunchpad] = useState(false);
   const [sseConnected, setSseConnected] = useState(false);
   const [banner, setBanner] = useState<string | null>(null);
 
@@ -211,9 +231,12 @@ export function DashboardClient({
   const [newItemName, setNewItemName] = useState("");
   const [newItemCat, setNewItemCat] = useState(initialCategories[0]?.id || 1);
   const [newItemPrice, setNewItemPrice] = useState("");
+  const [newItemNumber, setNewItemNumber] = useState("");
   const [newItemPpId, setNewItemPpId] = useState("");
   const [newItemDesc, setNewItemDesc] = useState("");
   const [newItemVeg, setNewItemVeg] = useState(true);
+  const [newItemIsCombo, setNewItemIsCombo] = useState(false);
+  const [newItemComboSummary, setNewItemComboSummary] = useState("");
   const [newItemStation, setNewItemStation] =
     useState<KitchenStation>("hot_kitchen");
   const [newCatName, setNewCatName] = useState("");
@@ -256,15 +279,34 @@ export function DashboardClient({
   }, [notify]);
 
   useEffect(() => {
-    if (tab === "settings" && !supabaseStatus) {
+    if (
+      !supabaseStatus &&
+      (tab === "settings" ||
+        currentUser.role === "owner" ||
+        currentUser.role === "manager")
+    ) {
       void checkSupabase(false);
     }
-  }, [tab, supabaseStatus, checkSupabase]);
+  }, [tab, supabaseStatus, checkSupabase, currentUser.role]);
 
   const handleLogout = async () => {
     await fetch("/api/auth/logout", { method: "POST" });
     router.push("/");
     router.refresh();
+  };
+
+  const handleMarkPrinted = async (jobId: number) => {
+    const res = await fetch("/api/print-jobs", {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ id: jobId, status: "printed" }),
+    });
+    if (res.ok) {
+      await refreshAll(outletId);
+      notify("Print job marked as printed.");
+    } else {
+      notify("Could not update print job status.");
+    }
   };
 
   const refreshAll = useCallback(
@@ -292,6 +334,7 @@ export function DashboardClient({
           campRes,
           staffRes,
           actRes,
+          pjRes,
         ] = await Promise.all([
           fetch("/api/outlets", { cache: "no-store" }),
           fetch(`/api/orders?outletId=${encodeURIComponent(targetOutlet)}`, {
@@ -335,6 +378,9 @@ export function DashboardClient({
           fetch(`/api/activity?outletId=${encodeURIComponent(targetOutlet)}`, {
             cache: "no-store",
           }),
+          fetch(`/api/print-jobs?outletId=${encodeURIComponent(targetOutlet)}`, {
+            cache: "no-store",
+          }),
         ]);
 
         if (outletsRes.ok) setOutlets((await outletsRes.json()).outlets);
@@ -356,6 +402,7 @@ export function DashboardClient({
         if (invRes.ok) {
           const inv = await invRes.json();
           setInventory(inv.inventory);
+          if (Array.isArray(inv.suppliers)) setSuppliers(inv.suppliers);
           setRecipes(inv.recipes);
           setMovements(inv.movements);
         }
@@ -363,6 +410,7 @@ export function DashboardClient({
         if (campRes.ok) setCampaigns((await campRes.json()).campaigns);
         if (staffRes.ok) setStaff((await staffRes.json()).staff);
         if (actRes.ok) setActivityLogs((await actRes.json()).logs);
+        if (pjRes.ok) setPrintJobs((await pjRes.json()).printJobs);
       } catch {
         // ignore transient network errors
       }
@@ -433,6 +481,25 @@ export function DashboardClient({
     }
   };
 
+  const handleItemNumberUpdate = async (item: MenuItem) => {
+    const nextNum = window.prompt(
+      `Set item number for "${item.name}":`,
+      item.itemNumber || String(item.id)
+    );
+    if (nextNum === null) return;
+    const cleaned = nextNum.trim();
+    if (!cleaned) return;
+    const res = await fetch(`/api/menu/${item.id}`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ itemNumber: cleaned }),
+    });
+    if (res.ok) {
+      await refreshAll();
+      notify(`Updated item number for ${item.name} -> #${cleaned}`);
+    }
+  };
+
   const handleAddMenuItem = async (e: React.FormEvent) => {
     e.preventDefault();
     const res = await fetch("/api/menu", {
@@ -442,17 +509,23 @@ export function DashboardClient({
         categoryId: Number(newItemCat),
         name: newItemName,
         price: Number(newItemPrice),
+        itemNumber: newItemNumber,
         petpoojaItemId: newItemPpId,
         description: newItemDesc,
         isVeg: newItemVeg,
+        isCombo: newItemIsCombo,
+        comboSummary: newItemComboSummary,
         station: newItemStation,
       }),
     });
     if (res.ok) {
       setNewItemName("");
       setNewItemPrice("");
+      setNewItemNumber("");
       setNewItemPpId("");
       setNewItemDesc("");
+      setNewItemIsCombo(false);
+      setNewItemComboSummary("");
       await refreshAll();
       notify("Menu item added!");
     }
@@ -500,6 +573,51 @@ export function DashboardClient({
     }
   };
 
+  const persistLogoUrl = async (nextLogoUrl: string, toastMsg: string) => {
+    const nextDraft = { ...settingsDraft, logoUrl: nextLogoUrl };
+    setSettingsDraft(nextDraft);
+    const res = await fetch("/api/settings", {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ logoUrl: nextLogoUrl }),
+    });
+    if (res.ok) {
+      const updated = (await res.json()).settings;
+      setSettings(updated);
+      setSettingsDraft(updated);
+      notify(toastMsg);
+    } else {
+      const err = await res.json().catch(() => ({}));
+      notify(err.error || "Could not update restaurant logo");
+    }
+  };
+
+  const handleLogoFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = () => {
+      const img = new Image();
+      img.onload = () => {
+        const maxSide = 256;
+        const scale = Math.min(1, maxSide / Math.max(img.width, img.height));
+        const w = Math.max(1, Math.round(img.width * scale));
+        const h = Math.max(1, Math.round(img.height * scale));
+        const canvas = document.createElement("canvas");
+        canvas.width = w;
+        canvas.height = h;
+        const ctx = canvas.getContext("2d");
+        if (!ctx) return;
+        ctx.drawImage(img, 0, 0, w, h);
+        const compressed = canvas.toDataURL("image/png");
+        void persistLogoUrl(compressed, "Restaurant logo updated!");
+      };
+      img.src = String(reader.result || "");
+    };
+    reader.readAsDataURL(file);
+    e.target.value = "";
+  };
+
   const handleSaveSettings = async (e: React.FormEvent) => {
     e.preventDefault();
     const res = await fetch("/api/settings", {
@@ -545,9 +663,28 @@ export function DashboardClient({
       <header className="no-print sticky top-0 z-30 border-b border-stone-200 bg-white/95 backdrop-blur-md">
         <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-3 px-4 py-3 sm:px-6">
           <div className="flex items-center gap-3">
-            <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-stone-900 text-amber-400">
-              <Store className="h-5 w-5" />
-            </div>
+            {currentUser.role === "owner" || currentUser.role === "manager" ? (
+              <button
+                type="button"
+                onClick={() => setTab("settings")}
+                title="Add or change restaurant logo in Settings"
+                className="group relative rounded-xl transition hover:ring-2 hover:ring-amber-600"
+              >
+                <CafeLogo
+                  logoUrl={settings.logoUrl}
+                  cafeName={settings.cafeName}
+                  fallback="store"
+                  className="h-10 w-10 rounded-xl bg-stone-900 text-amber-400"
+                />
+              </button>
+            ) : (
+              <CafeLogo
+                logoUrl={settings.logoUrl}
+                cafeName={settings.cafeName}
+                fallback="store"
+                className="h-10 w-10 rounded-xl bg-stone-900 text-amber-400"
+              />
+            )}
             <div>
               <div className="flex flex-wrap items-center gap-2">
                 <h1 className="text-sm font-bold text-stone-900 sm:text-base">
@@ -597,15 +734,35 @@ export function DashboardClient({
             )}
 
             <Link
-              href="/t/T03"
+              href={
+                (settings.cafeId || "default") === "default"
+                  ? "/menu"
+                  : `/c/${settings.cafeSlug || "roast-ritual"}/menu`
+              }
               target="_blank"
               className="inline-flex items-center gap-1 rounded-xl border border-stone-300 bg-white px-2.5 py-2 text-xs font-semibold text-stone-700 hover:bg-stone-50"
             >
               <ExternalLink className="h-3.5 w-3.5" />
-              QR Guest
+              Menu
             </Link>
             <Link
-              href="/"
+              href={
+                (settings.cafeId || "default") === "default"
+                  ? "/display"
+                  : `/c/${settings.cafeSlug || "roast-ritual"}/display`
+              }
+              target="_blank"
+              className="hidden items-center gap-1 rounded-xl border border-stone-300 bg-white px-2.5 py-2 text-xs font-semibold text-stone-700 hover:bg-stone-50 sm:inline-flex"
+            >
+              <Tv className="h-3.5 w-3.5" />
+              Token TV
+            </Link>
+            <Link
+              href={
+                (settings.cafeId || "default") === "default"
+                  ? "/"
+                  : `/c/${settings.cafeSlug || "roast-ritual"}`
+              }
               className="rounded-xl border border-stone-300 bg-white px-2.5 py-2 text-xs font-semibold text-stone-700 hover:bg-stone-50"
             >
               Scanner
@@ -649,6 +806,124 @@ export function DashboardClient({
           </div>
         )}
 
+        {(currentUser.role === "owner" || currentUser.role === "manager") && (() => {
+          const isDefault = (settings.cafeId || "default") === "default";
+          const slug = settings.cafeSlug || "roast-ritual";
+          const menuHref = isDefault ? "/menu" : `/c/${slug}/menu`;
+          const tvHref = isDefault ? "/display" : `/c/${slug}/display`;
+          const checks = [
+            {
+              label: "Menu Items",
+              done: menu.length > 0,
+              detail: `${menu.length} items ready`,
+              targetTab: "menu" as RmsTabId,
+            },
+            {
+              label: "Tables & QRs",
+              done: tables.length > 0,
+              detail: `${tables.length} tables active`,
+              targetTab: "floor" as RmsTabId,
+            },
+            {
+              label: "UPI Setup",
+              done: Boolean(settings.upiVpa?.trim()),
+              detail: settings.upiVpa?.trim() || "Add UPI VPA",
+              targetTab: "settings" as RmsTabId,
+            },
+            {
+              label: "Supabase Sync",
+              done: Boolean(supabaseStatus?.connected),
+              detail: supabaseStatus?.connected ? "Live DB connected" : "Verify DB sync",
+              targetTab: "settings" as RmsTabId,
+            },
+          ];
+          const doneCount = checks.filter((c) => c.done).length;
+          return (
+            <section className="no-print mb-4 rounded-2xl border border-amber-200/80 bg-gradient-to-r from-amber-50/90 via-white to-stone-50 px-4 py-3 shadow-xs">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <button
+                  type="button"
+                  onClick={() => setShowLaunchpad((p) => !p)}
+                  className="flex items-center gap-2 text-left"
+                >
+                  <span className="flex h-7 w-7 items-center justify-center rounded-lg bg-amber-800 text-white">
+                    <Rocket className="h-3.5 w-3.5" />
+                  </span>
+                  <div>
+                    <p className="text-xs font-extrabold text-stone-900">
+                      Cafe Launchpad & Setup Checklist ({doneCount}/{checks.length} ready)
+                    </p>
+                    <p className="text-[11px] text-stone-500">
+                      {printJobs.filter((j) => j.status === "queued").length} queued print jobs • Outlet {outletId}
+                    </p>
+                  </div>
+                  {showLaunchpad ? (
+                    <ChevronUp className="h-4 w-4 text-stone-500" />
+                  ) : (
+                    <ChevronDown className="h-4 w-4 text-stone-500" />
+                  )}
+                </button>
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => setTab("floor")}
+                    className="inline-flex items-center gap-1 rounded-lg border border-stone-200 bg-white px-2.5 py-1 text-[11px] font-bold text-stone-700 hover:bg-stone-50"
+                  >
+                    <QrCode className="h-3 w-3 text-amber-800" />
+                    Print QRs
+                  </button>
+                  <Link
+                    href={menuHref}
+                    target="_blank"
+                    className="inline-flex items-center gap-1 rounded-lg border border-stone-200 bg-white px-2.5 py-1 text-[11px] font-bold text-stone-700 hover:bg-stone-50"
+                  >
+                    <ExternalLink className="h-3 w-3 text-amber-800" />
+                    Customer Menu
+                  </Link>
+                  <Link
+                    href={tvHref}
+                    target="_blank"
+                    className="inline-flex items-center gap-1 rounded-lg border border-stone-200 bg-white px-2.5 py-1 text-[11px] font-bold text-stone-700 hover:bg-stone-50"
+                  >
+                    <Tv className="h-3 w-3 text-amber-800" />
+                    Token Display TV
+                  </Link>
+                </div>
+              </div>
+              {showLaunchpad && (
+                <div className="mt-3 grid gap-2 sm:grid-cols-2 lg:grid-cols-4">
+                  {checks.map((chk) => (
+                    <button
+                      key={chk.label}
+                      type="button"
+                      onClick={() => setTab(chk.targetTab)}
+                      className={`flex items-center justify-between rounded-xl border px-3 py-2 text-left transition ${
+                        chk.done
+                          ? "border-emerald-200 bg-emerald-50/70"
+                          : "border-amber-300 bg-amber-50"
+                      }`}
+                    >
+                      <div>
+                        <p className="text-xs font-bold text-stone-900">
+                          {chk.label}
+                        </p>
+                        <p className="text-[11px] text-stone-500">
+                          {chk.detail}
+                        </p>
+                      </div>
+                      <CheckCircle2
+                        className={`h-4 w-4 shrink-0 ${
+                          chk.done ? "text-emerald-600" : "text-amber-500"
+                        }`}
+                      />
+                    </button>
+                  ))}
+                </div>
+              )}
+            </section>
+          );
+        })()}
+
         {tab === "pos" && (
           <PosOrdersTab
             outletId={outletId}
@@ -684,6 +959,7 @@ export function DashboardClient({
         {tab === "billing" && (
           <BillingSplitTab
             settings={settings}
+            activeOutlet={outlets.find((o) => o.id === outletId)}
             orders={orders}
             canRefund={canRefundOrDiscount}
             onRefresh={() => refreshAll(outletId)}
@@ -792,6 +1068,12 @@ export function DashboardClient({
                 Vegetarian
               </label>
               <input
+                value={newItemNumber}
+                onChange={(e) => setNewItemNumber(e.target.value)}
+                placeholder="Item # (auto if blank)"
+                className="rounded-xl border border-stone-200 px-3 py-2 text-xs"
+              />
+              <input
                 value={newItemPpId}
                 onChange={(e) => setNewItemPpId(e.target.value)}
                 placeholder="Petpooja ID"
@@ -801,8 +1083,24 @@ export function DashboardClient({
                 value={newItemDesc}
                 onChange={(e) => setNewItemDesc(e.target.value)}
                 placeholder="Short description..."
-                className="rounded-xl border border-stone-200 px-3 py-2 text-xs sm:col-span-4"
+                className="rounded-xl border border-stone-200 px-3 py-2 text-xs sm:col-span-3"
               />
+              <label className="flex items-center gap-2 rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-xs font-semibold text-amber-950">
+                <input
+                  type="checkbox"
+                  checked={newItemIsCombo}
+                  onChange={(e) => setNewItemIsCombo(e.target.checked)}
+                />
+                Combo Deal
+              </label>
+              {newItemIsCombo && (
+                <input
+                  value={newItemComboSummary}
+                  onChange={(e) => setNewItemComboSummary(e.target.value)}
+                  placeholder="Included items (e.g. Flat White + Butter Croissant)"
+                  className="rounded-xl border border-amber-300 bg-amber-50/40 px-3 py-2 text-xs sm:col-span-5"
+                />
+              )}
               <button
                 type="submit"
                 className="rounded-xl bg-amber-800 px-4 py-2 text-xs font-bold text-white"
@@ -816,6 +1114,7 @@ export function DashboardClient({
               <table className="w-full min-w-[600px] text-left text-xs">
                 <thead className="border-b border-stone-200 bg-stone-50 text-[11px] uppercase text-stone-500">
                   <tr>
+                    <th className="px-4 py-3">Item #</th>
                     <th className="px-4 py-3">Item</th>
                     <th className="px-4 py-3">Category & Station</th>
                     <th className="px-4 py-3">Petpooja ID</th>
@@ -827,9 +1126,27 @@ export function DashboardClient({
                   {menu.map((item) => (
                     <tr key={item.id}>
                       <td className="px-4 py-3">
-                        <p className="font-bold text-stone-900">{item.name}</p>
+                        <button
+                          type="button"
+                          onClick={() => handleItemNumberUpdate(item)}
+                          title="Click to edit Item #"
+                          className="rounded-lg bg-stone-100 px-2 py-1 font-mono text-xs font-extrabold text-stone-900 hover:bg-amber-100"
+                        >
+                          #{item.itemNumber || item.id}
+                        </button>
+                      </td>
+                      <td className="px-4 py-3">
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <p className="font-bold text-stone-900">{item.name}</p>
+                          {item.isCombo && (
+                            <span className="rounded-full bg-amber-100 px-2 py-0.5 text-[10px] font-bold text-amber-900">
+                              Combo Deal
+                            </span>
+                          )}
+                        </div>
                         <p className="text-[11px] text-stone-500">
                           {item.isVeg ? "Veg" : "Non-Veg"} • {item.prepTimeMins}m
+                          {item.comboSummary ? ` • ${item.comboSummary}` : ""}
                         </p>
                       </td>
                       <td className="px-4 py-3 text-stone-600">
@@ -871,6 +1188,7 @@ export function DashboardClient({
           <InventoryRecipesTab
             outletId={outletId}
             inventory={inventory}
+            suppliers={suppliers}
             recipes={recipes}
             movements={movements}
             menu={menu}
@@ -903,6 +1221,7 @@ export function DashboardClient({
 
         {tab === "reports" && (
           <ReportsOutletsTab
+            outletId={outletId}
             analytics={analytics}
             outlets={outlets}
             canManageOutlets={canManage}
@@ -1003,6 +1322,72 @@ export function DashboardClient({
             </section>
 
             <section className="rounded-2xl border border-stone-200 bg-white p-5">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <h3 className="flex items-center gap-2 text-sm font-bold text-stone-900">
+                    <Printer className="h-4 w-4 text-amber-800" />
+                    Thermal Print Bridge Queue (ESC/POS KOT & Receipts)
+                  </h3>
+                  <p className="mt-0.5 text-xs text-stone-500">
+                    Local Print Bridge polls{" "}
+                    <code className="rounded bg-stone-100 px-1 py-0.5 text-[11px]">
+                      GET /api/print-jobs?status=queued
+                    </code>{" "}
+                    with header{" "}
+                    <code className="rounded bg-stone-100 px-1 py-0.5 text-[11px]">
+                      x-print-bridge-key
+                    </code>
+                    .
+                  </p>
+                </div>
+                <span className="rounded-full bg-stone-100 px-2.5 py-1 text-xs font-bold text-stone-700">
+                  {printJobs.filter((j) => j.status === "queued").length} queued
+                </span>
+              </div>
+              <div className="mt-3 space-y-2">
+                {printJobs.slice(0, 12).map((job) => (
+                  <div
+                    key={job.id}
+                    className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-stone-200 bg-stone-50 px-3 py-2 text-xs"
+                  >
+                    <div>
+                      <span className="font-extrabold text-stone-900">
+                        {job.jobType.toUpperCase()}
+                      </span>{" "}
+                      • {job.targetPrinter} • Order {job.orderNumber}{" "}
+                      <span
+                        className={`ml-1 rounded-full px-2 py-0.5 text-[10px] font-bold ${
+                          job.status === "printed"
+                            ? "bg-emerald-100 text-emerald-800"
+                            : "bg-amber-100 text-amber-900"
+                        }`}
+                      >
+                        {job.status}
+                      </span>
+                      <p className="mt-0.5 line-clamp-1 font-mono text-[11px] text-stone-500">
+                        {JSON.stringify(job.payload)}
+                      </p>
+                    </div>
+                    {job.status === "queued" && (
+                      <button
+                        type="button"
+                        onClick={() => handleMarkPrinted(job.id)}
+                        className="rounded-lg bg-stone-900 px-2.5 py-1 text-[11px] font-bold text-white hover:bg-stone-800"
+                      >
+                        Mark Printed
+                      </button>
+                    )}
+                  </div>
+                ))}
+                {printJobs.length === 0 && (
+                  <p className="text-xs text-stone-500">
+                    No print jobs queued yet. Click KOT on any Kitchen ticket or Print Receipt in Billing.
+                  </p>
+                )}
+              </div>
+            </section>
+
+            <section className="rounded-2xl border border-stone-200 bg-white p-5">
               <h3 className="text-sm font-bold text-stone-900">
                 Petpooja API & Webhook Log
               </h3>
@@ -1091,6 +1476,69 @@ export function DashboardClient({
             <h2 className="text-base font-bold text-stone-900">
               Cafe Branding, Taxes, UPI & Petpooja Configuration
             </h2>
+
+            {/* Restaurant Logo Manager */}
+            <div className="flex flex-wrap items-center justify-between gap-4 rounded-2xl border border-stone-200 bg-stone-50 p-4">
+              <div className="flex items-center gap-3.5">
+                <CafeLogo
+                  logoUrl={settingsDraft.logoUrl}
+                  cafeName={settingsDraft.cafeName}
+                  fallback="store"
+                  className="h-14 w-14 rounded-2xl bg-stone-900 text-amber-400"
+                  iconClassName="h-6 w-6"
+                />
+                <div>
+                  <p className="text-xs font-bold text-stone-900">
+                    Restaurant Logo
+                  </p>
+                  <p className="text-[11px] text-stone-500">
+                    Shown in RMS header, Customer QR Menu, Scanner, Receipts &amp; Display TV.
+                  </p>
+                  <div className="mt-2 flex flex-wrap items-center gap-2">
+                    <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl bg-stone-900 px-3 py-1.5 text-[11px] font-bold text-white hover:bg-stone-800">
+                      <Upload className="h-3.5 w-3.5 text-amber-400" />
+                      {settingsDraft.logoUrl ? "Change Logo" : "Upload Logo"}
+                      <input
+                        type="file"
+                        accept="image/*"
+                        onChange={handleLogoFileChange}
+                        className="hidden"
+                      />
+                    </label>
+                    {settingsDraft.logoUrl && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          void persistLogoUrl("", "Restaurant logo removed.")
+                        }
+                        className="inline-flex items-center gap-1 rounded-xl border border-rose-200 bg-white px-2.5 py-1.5 text-[11px] font-bold text-rose-700 hover:bg-rose-50"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                        Remove
+                      </button>
+                    )}
+                  </div>
+                </div>
+              </div>
+
+              <div className="w-full sm:max-w-xs">
+                <label className="text-[11px] font-bold text-stone-700">
+                  Or paste Logo Image URL
+                </label>
+                <input
+                  value={settingsDraft.logoUrl || ""}
+                  onChange={(e) =>
+                    setSettingsDraft({
+                      ...settingsDraft,
+                      logoUrl: e.target.value,
+                    })
+                  }
+                  placeholder="https://example.com/logo.png"
+                  className="mt-1 w-full rounded-xl border border-stone-200 bg-white px-3 py-2 text-xs"
+                />
+              </div>
+            </div>
+
             <div className="grid gap-4 sm:grid-cols-2">
               <div>
                 <label className="text-xs font-bold text-stone-700">
@@ -1202,6 +1650,35 @@ export function DashboardClient({
                 </span>
               </div>
             )}
+            <div className="rounded-xl border border-amber-200 bg-amber-50 p-3 text-xs text-amber-950">
+              <p className="font-bold">Multi-Tenant Storefront Links ({settings.cafeSlug || "roast-ritual"})</p>
+              <p className="mt-1">
+                QR Scanner:{" "}
+                <Link
+                  href={`/c/${settings.cafeSlug || "roast-ritual"}`}
+                  target="_blank"
+                  className="font-bold underline"
+                >
+                  /c/{settings.cafeSlug || "roast-ritual"}
+                </Link>{" "}
+                • Digital Menu & Parcel:{" "}
+                <Link
+                  href={`/c/${settings.cafeSlug || "roast-ritual"}/menu`}
+                  target="_blank"
+                  className="font-bold underline"
+                >
+                  /c/{settings.cafeSlug || "roast-ritual"}/menu
+                </Link>{" "}
+                • Token Display TV:{" "}
+                <Link
+                  href={`/c/${settings.cafeSlug || "roast-ritual"}/display`}
+                  target="_blank"
+                  className="font-bold underline"
+                >
+                  /c/{settings.cafeSlug || "roast-ritual"}/display
+                </Link>
+              </p>
+            </div>
             <button
               type="submit"
               className="rounded-xl bg-amber-800 px-5 py-2.5 text-xs font-bold text-white"

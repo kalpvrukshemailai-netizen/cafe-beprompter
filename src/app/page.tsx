@@ -1,28 +1,26 @@
 import {
-  Coffee,
   LayoutDashboard,
   Lock,
   ShieldCheck,
   Utensils,
 } from "lucide-react";
 import Link from "next/link";
+import { CafeLogo } from "@/components/CafeLogo";
 import { QrScanner } from "@/components/QrScanner";
 import { getAdminSession } from "@/lib/auth";
-import {
-  ensureStoreReady,
-  getAnalyticsSummary,
-  getSettings,
-  getTables,
-} from "@/lib/db";
+import { getAnalyticsSummary, getSettings, getTables } from "@/lib/db";
+import { withTenantContext } from "@/lib/tenant";
 
 export const dynamic = "force-dynamic";
 
 export default async function HomePage() {
-  await ensureStoreReady();
-  const settings = getSettings();
-  const tables = getTables();
   const session = await getAdminSession();
-  const analytics = session ? getAnalyticsSummary() : null;
+  return withTenantContext(
+    undefined,
+    async () => {
+      const settings = getSettings();
+      const tables = getTables();
+      const analytics = session ? getAnalyticsSummary() : null;
 
   return (
     <div className="min-h-screen bg-[#fbf8f3] text-stone-900">
@@ -30,9 +28,13 @@ export default async function HomePage() {
       <header className="sticky top-0 z-30 border-b border-stone-200 bg-white/95 backdrop-blur-md">
         <div className="mx-auto flex max-w-5xl items-center justify-between gap-2 px-3.5 py-3 sm:gap-3 sm:px-5 sm:py-3.5">
           <div className="flex min-w-0 items-center gap-2.5 sm:gap-3">
-            <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-amber-800 text-white shadow-sm sm:h-10 sm:w-10">
-              <Coffee className="h-4 w-4 sm:h-5 sm:w-5" />
-            </div>
+            <CafeLogo
+              logoUrl={settings.logoUrl}
+              cafeName={settings.cafeName}
+              fallback="coffee"
+              className="h-9 w-9 rounded-xl bg-amber-800 text-white shadow-sm sm:h-10 sm:w-10"
+              iconClassName="h-4 w-4 sm:h-5 sm:w-5"
+            />
             <div className="min-w-0">
               <h1 className="truncate text-sm font-bold tracking-tight text-stone-900 sm:text-base">
                 {settings.cafeName}
@@ -99,9 +101,41 @@ export default async function HomePage() {
           </section>
         )}
 
+        {/* Quick Order Strip: Dine-In, Parcel & Live Token Queue */}
+        <section className="mb-4 flex flex-col justify-between gap-3 rounded-2xl border border-amber-200/80 bg-gradient-to-r from-amber-50 via-white to-stone-50 px-4 py-3.5 shadow-xs sm:mb-6 sm:flex-row sm:items-center sm:px-5">
+          <div className="flex flex-wrap items-center gap-2 text-[11px] font-bold text-stone-700">
+            <span className="rounded-full bg-amber-100 px-2.5 py-1 text-amber-950">
+              Dine-In Table QR
+            </span>
+            <span className="rounded-full bg-stone-100 px-2.5 py-1 text-stone-800">
+              Counter / Parcel Pickup
+            </span>
+            <span className="rounded-full bg-emerald-100 px-2.5 py-1 text-emerald-900">
+              Live Kitchen Queue &amp; Split UPI
+            </span>
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            <Link
+              href="/display"
+              className="rounded-xl border border-stone-300 bg-white px-3 py-2 text-xs font-bold text-stone-800 hover:bg-stone-50"
+            >
+              Live Queue TV
+            </Link>
+            <Link
+              href="/menu"
+              className="rounded-xl bg-amber-800 px-3.5 py-2 text-xs font-extrabold text-white shadow-xs hover:bg-amber-900"
+            >
+              Order Menu / Parcel →
+            </Link>
+          </div>
+        </section>
+
         {/* Primary QR Code Scanner View */}
         <QrScanner tables={tables} />
       </main>
     </div>
+  );
+    },
+    session?.cafeId || "default"
   );
 }

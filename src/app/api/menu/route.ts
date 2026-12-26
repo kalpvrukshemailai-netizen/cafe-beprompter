@@ -1,42 +1,42 @@
 import { NextRequest, NextResponse } from "next/server";
-import { getAdminSession } from "@/lib/auth";
 import {
   createCategory,
   createMenuItem,
-  ensureStoreReady,
   flushStoreToSupabase,
   getCategories,
   getMenuItems,
   getSettings,
 } from "@/lib/db";
 import { publishRealtime } from "@/lib/events";
+import { withTenantContext } from "@/lib/tenant";
 import type { KitchenStation } from "@/lib/types";
 
 export const dynamic = "force-dynamic";
 
 export async function GET(req: NextRequest) {
-  await ensureStoreReady();
-  const outletId = req.nextUrl.searchParams.get("outletId") || undefined;
-  const categories = getCategories();
-  const items = getMenuItems(outletId);
-  const settings = getSettings();
-  return NextResponse.json({ categories, items, settings });
+  return withTenantContext(req, async () => {
+    const outletId = req.nextUrl.searchParams.get("outletId") || undefined;
+    const categories = getCategories();
+    const items = getMenuItems(outletId);
+    const settings = getSettings();
+    return NextResponse.json({ categories, items, settings });
+  });
 }
 
 export async function POST(req: NextRequest) {
   try {
-    await ensureStoreReady();
-    const session = await getAdminSession();
-    if (!session) {
-      return NextResponse.json(
-        { error: "Staff login required" },
-        { status: 401 }
-      );
-    }
+    return await withTenantContext(req, async ({ session }) => {
+      if (!session) {
+        return NextResponse.json(
+          { error: "Staff login required" },
+          { status: 401 }
+        );
+      }
 
     const body = (await req.json()) as {
       type?: "category" | "item";
       categoryId?: number;
+      itemNumber?: string;
       petpoojaItemId?: string;
       name: string;
       description?: string;
@@ -44,6 +44,8 @@ export async function POST(req: NextRequest) {
       station?: KitchenStation;
       imageUrl?: string;
       isVeg?: boolean;
+      isCombo?: boolean;
+      comboSummary?: string;
       prepTimeMins?: number;
     };
 
@@ -72,6 +74,7 @@ export async function POST(req: NextRequest) {
 
     const item = createMenuItem({
       categoryId: Number(body.categoryId),
+      itemNumber: body.itemNumber,
       petpoojaItemId: body.petpoojaItemId || "",
       name: body.name.trim(),
       description: (body.description || "").trim(),
@@ -79,12 +82,15 @@ export async function POST(req: NextRequest) {
       station: body.station,
       imageUrl: body.imageUrl,
       isVeg: body.isVeg ?? true,
+      isCombo: body.isCombo,
+      comboSummary: body.comboSummary,
       prepTimeMins: body.prepTimeMins,
     });
 
     publishRealtime("menu_updated", undefined, { itemId: item.id });
     await flushStoreToSupabase();
     return NextResponse.json({ item }, { status: 201 });
+    });
   } catch (err) {
     return NextResponse.json(
       { error: err instanceof Error ? err.message : "Failed to create item" },

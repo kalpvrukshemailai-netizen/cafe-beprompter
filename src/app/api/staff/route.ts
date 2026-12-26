@@ -1,38 +1,40 @@
 import { NextRequest, NextResponse } from "next/server";
-import { canAccess, getAdminSession } from "@/lib/auth";
+import { canAccess } from "@/lib/auth";
 import {
   createStaffAccount,
-  ensureStoreReady,
   flushStoreToSupabase,
   getStaff,
   logActivity,
   updateStaffMember,
 } from "@/lib/db";
 import { publishRealtime } from "@/lib/events";
+import { withTenantContext } from "@/lib/tenant";
 import type { StaffRole } from "@/lib/types";
 
 export const dynamic = "force-dynamic";
 
 export async function GET(req: NextRequest) {
-  await ensureStoreReady();
-  const session = await getAdminSession();
-  if (!session) {
-    return NextResponse.json({ error: "Staff login required" }, { status: 401 });
-  }
-  const outletId = req.nextUrl.searchParams.get("outletId") || undefined;
-  return NextResponse.json({ staff: getStaff(outletId) });
+  return withTenantContext(req, async ({ session }) => {
+    if (!session) {
+      return NextResponse.json(
+        { error: "Staff login required" },
+        { status: 401 }
+      );
+    }
+    const outletId = req.nextUrl.searchParams.get("outletId") || undefined;
+    return NextResponse.json({ staff: getStaff(outletId) });
+  });
 }
 
 export async function POST(req: NextRequest) {
   try {
-    await ensureStoreReady();
-    const session = await getAdminSession();
-    if (!session || !canAccess(session.role, ["owner", "manager"])) {
-      return NextResponse.json(
-        { error: "Owner or Manager access required" },
-        { status: 403 }
-      );
-    }
+    return await withTenantContext(req, async ({ session }) => {
+      if (!session || !canAccess(session.role, ["owner", "manager"])) {
+        return NextResponse.json(
+          { error: "Owner or Manager access required" },
+          { status: 403 }
+        );
+      }
     const body = (await req.json()) as {
       outletId?: string;
       name: string;
@@ -65,6 +67,7 @@ export async function POST(req: NextRequest) {
     publishRealtime("staff_updated");
     await flushStoreToSupabase();
     return NextResponse.json({ member }, { status: 201 });
+    });
   } catch (err) {
     return NextResponse.json(
       { error: err instanceof Error ? err.message : "Failed to create staff" },
@@ -75,14 +78,13 @@ export async function POST(req: NextRequest) {
 
 export async function PATCH(req: NextRequest) {
   try {
-    await ensureStoreReady();
-    const session = await getAdminSession();
-    if (!session) {
-      return NextResponse.json(
-        { error: "Staff login required" },
-        { status: 401 }
-      );
-    }
+    return await withTenantContext(req, async ({ session }) => {
+      if (!session) {
+        return NextResponse.json(
+          { error: "Staff login required" },
+          { status: 401 }
+        );
+      }
     const body = (await req.json()) as {
       id: number;
       role?: StaffRole;
@@ -117,6 +119,7 @@ export async function PATCH(req: NextRequest) {
     publishRealtime("staff_updated");
     await flushStoreToSupabase();
     return NextResponse.json({ member });
+    });
   } catch (err) {
     return NextResponse.json(
       { error: err instanceof Error ? err.message : "Failed to update staff" },

@@ -1,21 +1,31 @@
+import { AsyncLocalStorage } from "node:async_hooks";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { registerActiveCafeGetter } from "./events";
+import { hashPassword, isHashedPassword, verifyPassword } from "./password";
 import {
+  findCafeIdByStaffEmailInSupabase,
   getSupabaseClient,
+  listCafesInSupabase,
   loadStateFromSupabase,
+  resolveCafeInSupabase,
   saveStateToSupabase,
 } from "./supabase";
 import type {
   ActivityLog,
+  AnalyticsRangeFilter,
   AnalyticsSummary,
   CafeSettings,
+  CancelledOrderSummary,
+  CategorySalesRow,
   CouponRecord,
   CustomerProfile,
   CustomizationGroup,
   DispatchStatus,
   FeedbackRecord,
   InventoryItem,
+  ItemSalesRow,
   KitchenStation,
   MenuCategory,
   MenuItem,
@@ -27,6 +37,7 @@ import type {
   PaymentStatus,
   PetpoojaSyncLog,
   PetpoojaSyncStatus,
+  PrintJobRecord,
   PromoCampaignLog,
   RecipeMapping,
   ReservationRecord,
@@ -34,6 +45,7 @@ import type {
   StaffAccount,
   StaffRole,
   StockMovement,
+  SupplierRecord,
   TableInfo,
   TableStatus,
   WaiterCallRecord,
@@ -54,6 +66,8 @@ interface StoreState {
   reservations: ReservationRecord[];
   waitlist: WaitlistEntry[];
   inventory: InventoryItem[];
+  suppliers?: SupplierRecord[];
+  printJobs?: PrintJobRecord[];
   recipes: RecipeMapping[];
   stockMovements: StockMovement[];
   coupons: CouponRecord[];
@@ -72,6 +86,8 @@ interface StoreState {
     reservation: number;
     waitlist: number;
     inventory: number;
+    supplier?: number;
+    printJob?: number;
     stockMovement: number;
     coupon: number;
     campaign: number;
@@ -82,16 +98,75 @@ interface StoreState {
   };
 }
 
+const cafeContext = new AsyncLocalStorage<string>();
+
 const globalForStore = globalThis as unknown as {
-  __beprompterStore?: StoreState;
-  __beprompterPersistPath?: string;
-  __beprompterLastHydratedAt?: number;
-  __beprompterPendingSync?: Promise<boolean> | null;
+  __beprompterStores?: Record<string, StoreState>;
+  __beprompterLastHydratedByCafe?: Record<string, number>;
+  __beprompterPendingSyncByCafe?: Record<string, Promise<boolean> | null>;
+  __beprompterCafeDirectory?: Record<string, { id: string; slug: string; name: string }>;
+  __beprompterPersistDir?: string;
 };
 
-function resolvePersistPath(): string {
-  if (globalForStore.__beprompterPersistPath) {
-    return globalForStore.__beprompterPersistPath;
+export function getActiveCafeId(explicitCafeId?: string): string {
+  return explicitCafeId || cafeContext.getStore() || "default";
+}
+
+registerActiveCafeGetter(() => getActiveCafeId());
+
+export function runWithCafeContext<T>(cafeId: string, fn: () => T): T {
+  return cafeContext.run(cafeId || "default", fn);
+}
+
+function getStoresMap(): Record<string, StoreState> {
+  if (!globalForStore.__beprompterStores) {
+    globalForStore.__beprompterStores = {};
+  }
+  return globalForStore.__beprompterStores;
+}
+
+function getHydratedMap(): Record<string, number> {
+  if (!globalForStore.__beprompterLastHydratedByCafe) {
+    globalForStore.__beprompterLastHydratedByCafe = {};
+  }
+  return globalForStore.__beprompterLastHydratedByCafe;
+}
+
+function getPendingSyncMap(): Record<string, Promise<boolean> | null> {
+  if (!globalForStore.__beprompterPendingSyncByCafe) {
+    globalForStore.__beprompterPendingSyncByCafe = {};
+  }
+  return globalForStore.__beprompterPendingSyncByCafe;
+}
+
+function getCafeDirectoryMap(): Record<
+  string,
+  { id: string; slug: string; name: string }
+> {
+  if (!globalForStore.__beprompterCafeDirectory) {
+    globalForStore.__beprompterCafeDirectory = {
+      default: {
+        id: "default",
+        slug: "roast-ritual",
+        name: process.env.NEXT_PUBLIC_CAFE_NAME || "Roast & Ritual Cafe",
+      },
+      "roast-ritual": {
+        id: "default",
+        slug: "roast-ritual",
+        name: process.env.NEXT_PUBLIC_CAFE_NAME || "Roast & Ritual Cafe",
+      },
+    };
+  }
+  return globalForStore.__beprompterCafeDirectory;
+}
+
+function resolvePersistPath(cafeId: string = "default"): string {
+  const safeId = cafeId.replace(/[^a-z0-9_-]/gi, "_");
+  const fileName =
+    safeId === "default" ? "cafe-rms-v3.json" : `cafe-rms-${safeId}.json`;
+
+  if (globalForStore.__beprompterPersistDir) {
+    return path.join(globalForStore.__beprompterPersistDir, fileName);
   }
 
   const isServerless = Boolean(
@@ -101,31 +176,24 @@ function resolvePersistPath(): string {
   );
 
   const candidates = isServerless
-    ? [path.join(os.tmpdir(), "beprompter-rms-v3.json")]
-    : [
-        path.join(process.cwd(), "data", "cafe-rms-v3.json"),
-        path.join(os.tmpdir(), "beprompter-rms-v3.json"),
-      ];
+    ? [os.tmpdir()]
+    : [path.join(process.cwd(), "data"), os.tmpdir()];
 
-  for (const filePath of candidates) {
+  for (const dir of candidates) {
     try {
-      const dir = path.dirname(filePath);
       if (!fs.existsSync(dir)) {
         fs.mkdirSync(dir, { recursive: true });
       }
       fs.accessSync(dir, fs.constants.W_OK);
-      globalForStore.__beprompterPersistPath = filePath;
-      return filePath;
+      globalForStore.__beprompterPersistDir = dir;
+      return path.join(dir, fileName);
     } catch {
       // Try next candidate
     }
   }
 
-  globalForStore.__beprompterPersistPath = path.join(
-    os.tmpdir(),
-    "beprompter-rms-v3.json"
-  );
-  return globalForStore.__beprompterPersistPath;
+  globalForStore.__beprompterPersistDir = os.tmpdir();
+  return path.join(os.tmpdir(), fileName);
 }
 
 function createSeedState(): StoreState {
@@ -168,9 +236,13 @@ function createSeedState(): StoreState {
   ];
 
   const settings: CafeSettings = {
+    cafeId: "default",
+    cafeSlug: "roast-ritual",
+    plan: "growth",
     cafeName,
     tagline: "Specialty Coffee, All-Day Kitchen & Artisanal Bakes",
     poweredBy,
+    logoUrl: "",
     gstRate: 5.0,
     serviceChargeRate: 5.0,
     upiVpa,
@@ -302,6 +374,7 @@ function createSeedState(): StoreState {
       categoryId: 1,
       categoryName: "Specialty Coffee",
       station: "coffee_bar",
+      itemNumber: "101",
       petpoojaItemId: "PP-101",
       name: "Velvet Flat White",
       description:
@@ -321,6 +394,7 @@ function createSeedState(): StoreState {
       categoryId: 1,
       categoryName: "Specialty Coffee",
       station: "coffee_bar",
+      itemNumber: "102",
       petpoojaItemId: "PP-102",
       name: "Cinnamon Cortado",
       description:
@@ -340,6 +414,7 @@ function createSeedState(): StoreState {
       categoryId: 1,
       categoryName: "Specialty Coffee",
       station: "coffee_bar",
+      itemNumber: "103",
       petpoojaItemId: "PP-103",
       name: "Salted Jaggery Latte",
       description:
@@ -359,6 +434,7 @@ function createSeedState(): StoreState {
       categoryId: 2,
       categoryName: "Cold Brews & Coolers",
       station: "coffee_bar",
+      itemNumber: "201",
       petpoojaItemId: "PP-201",
       name: "18-Hour Valencia Cold Brew",
       description:
@@ -378,6 +454,7 @@ function createSeedState(): StoreState {
       categoryId: 2,
       categoryName: "Cold Brews & Coolers",
       station: "coffee_bar",
+      itemNumber: "202",
       petpoojaItemId: "PP-202",
       name: "Iced Ceremonial Matcha Latte",
       description:
@@ -397,6 +474,7 @@ function createSeedState(): StoreState {
       categoryId: 2,
       categoryName: "Cold Brews & Coolers",
       station: "bakery_cold",
+      itemNumber: "203",
       petpoojaItemId: "PP-203",
       name: "Hibiscus Yuzu Cooler",
       description:
@@ -416,6 +494,7 @@ function createSeedState(): StoreState {
       categoryId: 3,
       categoryName: "All-Day Toast & Bowls",
       station: "hot_kitchen",
+      itemNumber: "301",
       petpoojaItemId: "PP-301",
       name: "Smashed Avocado & Dukkah Toast",
       description:
@@ -435,6 +514,7 @@ function createSeedState(): StoreState {
       categoryId: 3,
       categoryName: "All-Day Toast & Bowls",
       station: "hot_kitchen",
+      itemNumber: "302",
       petpoojaItemId: "PP-302",
       name: "Truffle Scrambled Eggs on Brioche",
       description:
@@ -454,6 +534,7 @@ function createSeedState(): StoreState {
       categoryId: 3,
       categoryName: "All-Day Toast & Bowls",
       station: "hot_kitchen",
+      itemNumber: "303",
       petpoojaItemId: "PP-303",
       name: "Mediterranean Quinoa Harvest Bowl",
       description:
@@ -473,6 +554,7 @@ function createSeedState(): StoreState {
       categoryId: 4,
       categoryName: "Artisanal Sandwiches",
       station: "hot_kitchen",
+      itemNumber: "401",
       petpoojaItemId: "PP-401",
       name: "Pesto Burrata Sourdough Melt",
       description:
@@ -492,6 +574,7 @@ function createSeedState(): StoreState {
       categoryId: 4,
       categoryName: "Artisanal Sandwiches",
       station: "hot_kitchen",
+      itemNumber: "402",
       petpoojaItemId: "PP-402",
       name: "Smoked Chicken & Chipotle Panini",
       description:
@@ -511,6 +594,7 @@ function createSeedState(): StoreState {
       categoryId: 5,
       categoryName: "Bakery & Desserts",
       station: "bakery_cold",
+      itemNumber: "501",
       petpoojaItemId: "PP-501",
       name: "French Butter Croissant",
       description:
@@ -530,6 +614,7 @@ function createSeedState(): StoreState {
       categoryId: 5,
       categoryName: "Bakery & Desserts",
       station: "bakery_cold",
+      itemNumber: "502",
       petpoojaItemId: "PP-502",
       name: "Burnt Basque Cheesecake",
       description:
@@ -549,6 +634,7 @@ function createSeedState(): StoreState {
       categoryId: 5,
       categoryName: "Bakery & Desserts",
       station: "bakery_cold",
+      itemNumber: "503",
       petpoojaItemId: "PP-503",
       name: "Dark Chocolate Sea Salt Cookie",
       description:
@@ -666,6 +752,7 @@ function createSeedState(): StoreState {
     reservations,
     waitlist,
     inventory,
+    suppliers: [],
     recipes,
     stockMovements,
     coupons,
@@ -684,6 +771,7 @@ function createSeedState(): StoreState {
       reservation: 1,
       waitlist: 1,
       inventory: 1,
+      supplier: 1,
       stockMovement: 1,
       coupon: 1,
       campaign: 1,
@@ -695,12 +783,25 @@ function createSeedState(): StoreState {
   };
 }
 
-function getStore(): StoreState {
-  if (globalForStore.__beprompterStore) {
-    return globalForStore.__beprompterStore;
+function hashUnmigratedStaffPasswords(store: StoreState): boolean {
+  let changed = false;
+  for (const s of store.staff) {
+    if (s.password && !isHashedPassword(s.password)) {
+      s.password = hashPassword(s.password);
+      changed = true;
+    }
+  }
+  return changed;
+}
+
+function getStore(explicitCafeId?: string): StoreState {
+  const cafeId = getActiveCafeId(explicitCafeId);
+  const stores = getStoresMap();
+  if (stores[cafeId]) {
+    return stores[cafeId];
   }
 
-  const filePath = resolvePersistPath();
+  const filePath = resolvePersistPath(cafeId);
   try {
     if (fs.existsSync(filePath)) {
       const raw = fs.readFileSync(filePath, "utf8");
@@ -711,7 +812,12 @@ function getStore(): StoreState {
         Array.isArray(parsed.outlets) &&
         Array.isArray(parsed.staff)
       ) {
-        globalForStore.__beprompterStore = parsed;
+        parsed.settings.cafeId = parsed.settings.cafeId || cafeId;
+        parsed.settings.cafeSlug =
+          parsed.settings.cafeSlug ||
+          (cafeId === "default" ? "roast-ritual" : cafeId);
+        hashUnmigratedStaffPasswords(parsed);
+        stores[cafeId] = parsed;
         return parsed;
       }
     }
@@ -719,80 +825,398 @@ function getStore(): StoreState {
     // Fall back to fresh seed
   }
 
+  if (cafeId !== "default") {
+    throw new Error(`Cafe tenant "${cafeId}" is not initialized`);
+  }
+
   const seeded = createSeedState();
-  globalForStore.__beprompterStore = seeded;
-  persistStore(seeded);
+  hashUnmigratedStaffPasswords(seeded);
+  stores[cafeId] = seeded;
+  persistStore(seeded, cafeId);
   return seeded;
 }
 
-function persistStore(state: StoreState): void {
+function persistStore(state: StoreState, explicitCafeId?: string): void {
+  const cafeId = state.settings.cafeId || getActiveCafeId(explicitCafeId);
   try {
-    const filePath = resolvePersistPath();
+    const filePath = resolvePersistPath(cafeId);
     fs.writeFileSync(filePath, JSON.stringify(state, null, 2), "utf8");
   } catch {
     // Continue in memory if filesystem is locked
   }
 
   if (getSupabaseClient()) {
-    const p = saveStateToSupabase(state).catch(() => false);
-    globalForStore.__beprompterPendingSync = p;
+    const p = saveStateToSupabase(state, cafeId).catch(() => false);
+    getPendingSyncMap()[cafeId] = p;
   }
 }
 
-export async function ensureStoreReady(): Promise<void> {
+export async function resolveCafe(
+  slugOrId?: string
+): Promise<{ id: string; slug: string; name: string } | null> {
+  const clean = (slugOrId || "default").trim().toLowerCase();
+  const dir = getCafeDirectoryMap();
+  if (dir[clean]) return dir[clean];
+
+  // Check loaded in-memory stores first
+  for (const [id, st] of Object.entries(getStoresMap())) {
+    if (
+      id.toLowerCase() === clean ||
+      (st.settings.cafeSlug || "").toLowerCase() === clean
+    ) {
+      const entry = {
+        id,
+        slug: st.settings.cafeSlug || id,
+        name: st.settings.cafeName,
+      };
+      dir[id] = entry;
+      dir[entry.slug] = entry;
+      return entry;
+    }
+  }
+
+  const remote = await resolveCafeInSupabase(clean);
+  if (remote) {
+    const entry = { id: remote.id, slug: remote.slug, name: remote.name };
+    dir[entry.id] = entry;
+    dir[entry.slug] = entry;
+    return entry;
+  }
+  return null;
+}
+
+export async function ensureStoreReady(explicitCafeId?: string): Promise<void> {
+  const cafeId = getActiveCafeId(explicitCafeId);
   const client = getSupabaseClient();
+  const stores = getStoresMap();
   if (!client) {
-    getStore();
+    getStore(cafeId);
     return;
   }
 
-  // Wait for any local write in flight before re-hydrating
-  if (globalForStore.__beprompterPendingSync) {
-    await globalForStore.__beprompterPendingSync;
-    globalForStore.__beprompterPendingSync = null;
+  const pendingMap = getPendingSyncMap();
+  if (pendingMap[cafeId]) {
+    await pendingMap[cafeId];
+    pendingMap[cafeId] = null;
   }
 
   const now = Date.now();
-  const last = globalForStore.__beprompterLastHydratedAt || 0;
+  const hydratedMap = getHydratedMap();
+  const last = hydratedMap[cafeId] || 0;
   // Refresh from Supabase if cold start or >1.5s elapsed (keeps multi-instance Vercel consistent)
-  if (!globalForStore.__beprompterStore || now - last > 1500) {
-    const remote = await loadStateFromSupabase<StoreState>();
+  if (!stores[cafeId] || now - last > 1500) {
+    const remote = await loadStateFromSupabase<StoreState>(cafeId);
     if (
       remote &&
       Array.isArray(remote.tables) &&
       Array.isArray(remote.outlets) &&
       Array.isArray(remote.staff)
     ) {
-      globalForStore.__beprompterStore = remote;
-      globalForStore.__beprompterLastHydratedAt = now;
+      remote.settings.cafeId = remote.settings.cafeId || cafeId;
+      remote.settings.cafeSlug =
+        remote.settings.cafeSlug ||
+        (cafeId === "default" ? "roast-ritual" : cafeId);
+      const migratedHashes = hashUnmigratedStaffPasswords(remote);
+      stores[cafeId] = remote;
+      hydratedMap[cafeId] = now;
+      if (remote.settings.cafeSlug) {
+        const entry = {
+          id: cafeId,
+          slug: remote.settings.cafeSlug,
+          name: remote.settings.cafeName,
+        };
+        getCafeDirectoryMap()[cafeId] = entry;
+        getCafeDirectoryMap()[remote.settings.cafeSlug] = entry;
+      }
       try {
         fs.writeFileSync(
-          resolvePersistPath(),
+          resolvePersistPath(cafeId),
           JSON.stringify(remote, null, 2),
           "utf8"
         );
       } catch {
         // ignore
       }
+      if (migratedHashes) {
+        await saveStateToSupabase(remote, cafeId);
+      }
       return;
     }
 
-    // First-time Supabase initialization: seed remote rms_state & tables
-    const initial = getStore();
-    await saveStateToSupabase(initial);
-    globalForStore.__beprompterLastHydratedAt = now;
+    // First-time Supabase initialization for default pilot cafe
+    if (cafeId === "default") {
+      const initial = getStore(cafeId);
+      await saveStateToSupabase(initial, cafeId);
+      hydratedMap[cafeId] = now;
+      return;
+    }
+
+    throw new Error(`Cafe tenant "${cafeId}" not found`);
   }
 }
 
-export async function flushStoreToSupabase(): Promise<void> {
+export async function flushStoreToSupabase(
+  explicitCafeId?: string
+): Promise<void> {
   if (!getSupabaseClient()) return;
-  if (globalForStore.__beprompterPendingSync) {
-    await globalForStore.__beprompterPendingSync;
-    globalForStore.__beprompterPendingSync = null;
-  } else if (globalForStore.__beprompterStore) {
-    await saveStateToSupabase(globalForStore.__beprompterStore);
+  const cafeId = getActiveCafeId(explicitCafeId);
+  const pendingMap = getPendingSyncMap();
+  const stores = getStoresMap();
+  if (pendingMap[cafeId]) {
+    await pendingMap[cafeId];
+    pendingMap[cafeId] = null;
+  } else if (stores[cafeId]) {
+    await saveStateToSupabase(stores[cafeId], cafeId);
   }
-  globalForStore.__beprompterLastHydratedAt = Date.now();
+  getHydratedMap()[cafeId] = Date.now();
+}
+
+export async function listAllCafes() {
+  const remote = await listCafesInSupabase();
+  if (remote.length > 0) return remote;
+  return Object.entries(getStoresMap()).map(([id, st]) => ({
+    id,
+    slug: st.settings.cafeSlug || id,
+    name: st.settings.cafeName,
+    plan: st.settings.plan || "starter",
+    isActive: true,
+  }));
+}
+
+export async function findCafeIdForLogin(
+  email: string,
+  cafeSlug?: string
+): Promise<string> {
+  if (cafeSlug && cafeSlug.trim()) {
+    const resolved = await resolveCafe(cafeSlug.trim());
+    if (resolved) return resolved.id;
+  }
+  const cleanEmail = email.trim().toLowerCase();
+  const remoteCafeId = await findCafeIdByStaffEmailInSupabase(cleanEmail);
+  if (remoteCafeId) return remoteCafeId;
+
+  for (const [id, st] of Object.entries(getStoresMap())) {
+    if (st.staff.some((s) => s.email.toLowerCase() === cleanEmail)) {
+      return id;
+    }
+  }
+  return "default";
+}
+
+export async function registerNewCafe(input: {
+  name: string;
+  slug?: string;
+  city?: string;
+  address?: string;
+  phone?: string;
+  gstin?: string;
+  upiVpa?: string;
+  logoUrl?: string;
+  ownerName: string;
+  ownerEmail: string;
+  ownerPassword: string;
+  plan?: string;
+}): Promise<{
+  cafeId: string;
+  slug: string;
+  name: string;
+  ownerEmail: string;
+  outletId: string;
+}> {
+  const name = input.name.trim();
+  if (!name) throw new Error("Cafe name is required");
+  const ownerEmail = input.ownerEmail.trim().toLowerCase();
+  if (!ownerEmail || !input.ownerPassword || input.ownerPassword.length < 6) {
+    throw new Error("Valid owner email and password (min 6 chars) are required");
+  }
+
+  const baseSlug = (input.slug || name)
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "")
+    .slice(0, 40);
+  if (!baseSlug) throw new Error("Valid cafe URL slug is required");
+
+  const existingCafe = await resolveCafe(baseSlug);
+  if (existingCafe) {
+    throw new Error(`Cafe URL slug "${baseSlug}" is already taken`);
+  }
+
+  const existingStaffCafe = await findCafeIdByStaffEmailInSupabase(ownerEmail);
+  if (existingStaffCafe) {
+    throw new Error(`Email ${ownerEmail} is already registered to a cafe`);
+  }
+
+  const cafeId = `cafe_${baseSlug}`;
+  const outletId = "OUT-01";
+  const nowIso = new Date().toISOString();
+
+  const tables: TableInfo[] = Array.from({ length: 6 }, (_, i) => ({
+    id: i + 1,
+    outletId,
+    code: `T0${i + 1}`,
+    name: `Table 0${i + 1}`,
+    zone: i < 4 ? "Main Floor" : "Patio",
+    seats: i < 4 ? 4 : 2,
+    status: "available",
+    seatedAt: null,
+    guestName: null,
+    partySize: null,
+    assignedWaiter: null,
+    mergedWithCode: null,
+  }));
+
+  const categories: MenuCategory[] = [
+    { id: 1, slug: "beverages", name: "Beverages", station: "coffee_bar", sortOrder: 1 },
+    { id: 2, slug: "snacks", name: "Snacks & Plates", station: "hot_kitchen", sortOrder: 2 },
+    { id: 3, slug: "desserts", name: "Bakery & Desserts", station: "bakery_cold", sortOrder: 3 },
+  ];
+
+  const menuItems: MenuItem[] = [
+    {
+      id: 1,
+      categoryId: 1,
+      categoryName: "Beverages",
+      station: "coffee_bar",
+      itemNumber: "101",
+      petpoojaItemId: "PP-101",
+      name: "House Cappuccino",
+      description: "Freshly brewed espresso with velvety steamed milk.",
+      price: 180,
+      outletPrices: { [outletId]: 180 },
+      imageUrl:
+        "https://images.unsplash.com/photo-1577968897966-3d4325b36b61?auto=format&fit=crop&w=600&q=80",
+      isVeg: true,
+      isAvailable: true,
+      isBestseller: true,
+      prepTimeMins: 5,
+      customizations: [],
+    },
+    {
+      id: 2,
+      categoryId: 2,
+      categoryName: "Snacks & Plates",
+      station: "hot_kitchen",
+      itemNumber: "201",
+      petpoojaItemId: "PP-201",
+      name: "Crispy Herb Fries",
+      description: "Golden salted fries tossed with garlic herb seasoning.",
+      price: 160,
+      outletPrices: { [outletId]: 160 },
+      imageUrl:
+        "https://images.unsplash.com/photo-1541519227354-08fa5d50c44d?auto=format&fit=crop&w=600&q=80",
+      isVeg: true,
+      isAvailable: true,
+      isBestseller: true,
+      prepTimeMins: 8,
+      customizations: [],
+    },
+  ];
+
+  const ownerAccount: StaffAccount = {
+    id: 1,
+    outletId,
+    name: input.ownerName.trim() || "Cafe Owner",
+    email: ownerEmail,
+    password: hashPassword(input.ownerPassword),
+    role: "owner",
+    assignedSection: "All Outlets",
+    isClockedIn: false,
+    lastClockInAt: null,
+    totalShifts: 0,
+  };
+
+  const state: StoreState = {
+    outlets: [
+      {
+        id: outletId,
+        code: "MAIN",
+        name: `${name} — Main Branch`,
+        city: input.city?.trim() || "Bengaluru",
+        address: input.address?.trim() || "Main Street",
+        phone: input.phone?.trim() || "",
+        gstin: input.gstin?.trim() || "",
+        isActive: true,
+      },
+    ],
+    settings: {
+      cafeId,
+      cafeSlug: baseSlug,
+      plan: input.plan || "starter",
+      cafeName: name,
+      tagline: "Digital QR Menu, Smart Kitchen Queue & Billing",
+      poweredBy: "BePrompter Services",
+      logoUrl: (input.logoUrl || "").trim(),
+      gstRate: 5,
+      serviceChargeRate: 0,
+      upiVpa: input.upiVpa?.trim() || "",
+      upiMerchantName: name,
+      loyaltyPointsPer100: 10,
+      petpoojaMode: "sandbox",
+      petpoojaRestaurantId: "",
+      petpoojaApiBaseUrl: "https://api.petpooja.com/V1",
+      petpoojaConnected: false,
+      petpoojaLastSyncAt: null,
+    },
+    tables,
+    categories,
+    menuItems,
+    customers: [],
+    orders: [],
+    waiterCalls: [],
+    reservations: [],
+    waitlist: [],
+    inventory: [],
+    suppliers: [],
+    recipes: [],
+    stockMovements: [],
+    coupons: [],
+    campaigns: [],
+    staff: [ownerAccount],
+    activityLogs: [
+      {
+        id: 1,
+        outletId,
+        actorName: ownerAccount.name,
+        actorRole: "owner",
+        action: "CAFE_REGISTERED",
+        details: `Created cafe tenant ${name} (/${baseSlug})`,
+        createdAt: nowIso,
+      },
+    ],
+    feedback: [],
+    petpoojaLogs: [],
+    nextIds: {
+      table: 7,
+      category: 4,
+      menuItem: 3,
+      order: 1,
+      orderItem: 1,
+      waiterCall: 1,
+      reservation: 1,
+      waitlist: 1,
+      inventory: 1,
+      supplier: 1,
+      stockMovement: 1,
+      coupon: 1,
+      campaign: 1,
+      staff: 2,
+      activity: 2,
+      feedback: 1,
+      log: 1,
+    },
+  };
+
+  getStoresMap()[cafeId] = state;
+  getHydratedMap()[cafeId] = Date.now();
+  const entry = { id: cafeId, slug: baseSlug, name };
+  getCafeDirectoryMap()[cafeId] = entry;
+  getCafeDirectoryMap()[baseSlug] = entry;
+
+  persistStore(state, cafeId);
+  await flushStoreToSupabase(cafeId);
+
+  return { cafeId, slug: baseSlug, name, ownerEmail, outletId };
 }
 
 export function logActivity(input: {
@@ -861,7 +1285,15 @@ export function getSettings(): CafeSettings {
 
 export function updateSettings(partial: Partial<CafeSettings>): CafeSettings {
   const store = getStore();
-  store.settings = { ...store.settings, ...partial };
+  const nextPartial = { ...partial };
+  if (typeof nextPartial.logoUrl === "string") {
+    const cleaned = nextPartial.logoUrl.trim();
+    if (cleaned.length > 450000) {
+      throw new Error("Logo image is too large (max ~350KB)");
+    }
+    nextPartial.logoUrl = cleaned;
+  }
+  store.settings = { ...store.settings, ...nextPartial };
   persistStore(store);
   return { ...store.settings };
 }
@@ -1071,6 +1503,7 @@ export function updateMenuItem(
   patch: Partial<{
     name: string;
     description: string;
+    itemNumber: string;
     price: number;
     station: KitchenStation;
     isAvailable: boolean;
@@ -1083,6 +1516,9 @@ export function updateMenuItem(
   if (!item) return null;
   if (patch.name !== undefined) item.name = patch.name;
   if (patch.description !== undefined) item.description = patch.description;
+  if (patch.itemNumber !== undefined) {
+    item.itemNumber = patch.itemNumber.trim() || String(item.id);
+  }
   if (patch.price !== undefined) item.price = patch.price;
   if (patch.station !== undefined) item.station = patch.station;
   if (patch.isAvailable !== undefined) item.isAvailable = patch.isAvailable;
@@ -1098,6 +1534,7 @@ export function updateMenuItem(
 
 export function createMenuItem(input: {
   categoryId: number;
+  itemNumber?: string;
   petpoojaItemId: string;
   name: string;
   description: string;
@@ -1105,17 +1542,27 @@ export function createMenuItem(input: {
   station?: KitchenStation;
   imageUrl?: string;
   isVeg: boolean;
+  isCombo?: boolean;
+  comboSummary?: string;
   prepTimeMins?: number;
 }): MenuItem {
   const store = getStore();
   const cat = store.categories.find((c) => c.id === input.categoryId);
+  const id = store.nextIds.menuItem++;
+  const maxNum = store.menuItems.reduce((mx, m) => {
+    const n = Number(String(m.itemNumber || "").replace(/\D/g, ""));
+    return Number.isFinite(n) && n > mx ? n : mx;
+  }, 100);
+  const autoItemNumber =
+    (input.itemNumber || "").trim() || String(maxNum + 1);
   const item: MenuItem = {
-    id: store.nextIds.menuItem++,
+    id,
     categoryId: input.categoryId,
     categoryName: cat?.name || "Cafe Special",
     station: input.station || cat?.station || "hot_kitchen",
+    itemNumber: autoItemNumber,
     petpoojaItemId:
-      input.petpoojaItemId || `PP-${Math.floor(600 + Math.random() * 399)}`,
+      input.petpoojaItemId || `PP-${autoItemNumber}`,
     name: input.name,
     description: input.description,
     price: input.price,
@@ -1125,7 +1572,9 @@ export function createMenuItem(input: {
       "https://images.unsplash.com/photo-1509042239860-f550ce710b93?auto=format&fit=crop&w=600&q=80",
     isVeg: input.isVeg,
     isAvailable: true,
-    isBestseller: false,
+    isBestseller: Boolean(input.isCombo),
+    isCombo: Boolean(input.isCombo),
+    comboSummary: (input.comboSummary || "").trim(),
     prepTimeMins: input.prepTimeMins || 8,
     customizations: [],
   };
@@ -1314,6 +1763,7 @@ export function createOrder(input: {
       id: store.nextIds.orderItem++,
       orderId,
       menuItemId: menuItem.id,
+      itemNumber: menuItem.itemNumber || String(menuItem.id),
       itemName: menuItem.name,
       station: menuItem.station,
       unitPrice,
@@ -1522,6 +1972,7 @@ export function editOrderItems(
       id: store.nextIds.orderItem++,
       orderId: order.id,
       menuItemId: menuItem.id,
+      itemNumber: menuItem.itemNumber || String(menuItem.id),
       itemName: menuItem.name,
       station: menuItem.station,
       unitPrice: menuItem.price,
@@ -1556,6 +2007,90 @@ export function editOrderItems(
   order.updatedAt = new Date().toISOString();
   persistStore(store);
   return order;
+}
+
+/**
+ * Merges one or more secondary unpaid orders into a primary order/bill.
+ * Zeroes out merged secondary orders so revenue/tax reports never double-count.
+ */
+export function mergeOrders(
+  primaryOrderId: number,
+  secondaryOrderIds: number[]
+): OrderRecord {
+  const store = getStore();
+  const primary = store.orders.find((o) => o.id === primaryOrderId);
+  if (!primary || primary.status === "cancelled") {
+    throw new Error("Primary order is missing or cancelled");
+  }
+  const uniqueIds = Array.from(new Set(secondaryOrderIds)).filter(
+    (id) => id !== primaryOrderId
+  );
+  if (uniqueIds.length === 0) {
+    throw new Error("Select at least one additional order to merge");
+  }
+
+  const secondaries = uniqueIds
+    .map((id) => store.orders.find((o) => o.id === id))
+    .filter((o): o is OrderRecord => Boolean(o && o.status !== "cancelled"));
+
+  if (secondaries.length === 0) {
+    throw new Error("No valid open orders selected to merge");
+  }
+
+  const mergedTableLabels = new Set<string>([primary.tableCode]);
+  const nowIso = new Date().toISOString();
+
+  for (const sec of secondaries) {
+    for (const line of sec.items) {
+      primary.items.push({
+        ...line,
+        orderId: primary.id,
+      });
+    }
+    primary.discountAmount =
+      Math.round((primary.discountAmount + sec.discountAmount) * 100) / 100;
+    primary.paidAmount =
+      Math.round((primary.paidAmount + sec.paidAmount) * 100) / 100;
+    for (const pe of sec.paymentEntries) {
+      primary.paymentEntries.push({ ...pe });
+    }
+    if (sec.orderType === "dine_in") {
+      primary.orderType = "dine_in";
+    }
+    mergedTableLabels.add(sec.tableCode);
+
+    const prevTableCode = sec.tableCode;
+    sec.status = "cancelled";
+    sec.cancelReason = `Merged into ${primary.orderNumber}`;
+    sec.subtotal = 0;
+    sec.cgstAmount = 0;
+    sec.sgstAmount = 0;
+    sec.serviceChargeAmount = 0;
+    sec.discountAmount = 0;
+    sec.totalAmount = 0;
+    sec.paidAmount = 0;
+    sec.paymentStatus = "refunded";
+    sec.updatedAt = nowIso;
+
+    if (prevTableCode !== primary.tableCode && prevTableCode !== "COUNTER") {
+      maybeReleaseTable(prevTableCode);
+    }
+  }
+
+  if (mergedTableLabels.size > 1) {
+    primary.tableName = `Merged (${Array.from(mergedTableLabels).join(" + ")})`;
+  }
+  primary.discountReason = [
+    primary.discountReason,
+    `Merged ${secondaries.map((s) => s.orderNumber).join(", ")}`,
+  ]
+    .filter(Boolean)
+    .join(" • ");
+
+  recalculateOrderTotals(primary);
+  primary.updatedAt = nowIso;
+  persistStore(store);
+  return primary;
 }
 
 export function updateOrderStatus(
@@ -2107,12 +2642,229 @@ export function upsertRecipe(input: {
   return recipe;
 }
 
+export function getSuppliers(outletId?: string): SupplierRecord[] {
+  const store = getStore();
+  return [...(store.suppliers || [])].filter(
+    (s) => !outletId || s.outletId === outletId
+  );
+}
+
+export function createSupplier(input: {
+  outletId?: string;
+  name: string;
+  phone?: string;
+  email?: string;
+  gstin?: string;
+  category?: string;
+  notes?: string;
+}): SupplierRecord {
+  const store = getStore();
+  if (!store.suppliers) store.suppliers = [];
+  if (!store.nextIds.supplier) {
+    store.nextIds.supplier =
+      Math.max(0, ...store.suppliers.map((s) => s.id)) + 1;
+  }
+  const supplier: SupplierRecord = {
+    id: store.nextIds.supplier++,
+    outletId: input.outletId || "OUT-01",
+    name: input.name.trim(),
+    phone: (input.phone || "").trim(),
+    email: (input.email || "").trim(),
+    gstin: (input.gstin || "").trim().toUpperCase(),
+    category: (input.category || "General").trim(),
+    notes: (input.notes || "").trim(),
+    totalPurchases: 0,
+    lastPurchaseAt: null,
+  };
+  store.suppliers.push(supplier);
+  persistStore(store);
+  return supplier;
+}
+
+export function recordPurchaseEntry(input: {
+  inventoryId: number;
+  supplierId?: number;
+  quantity: number;
+  unitCost?: number;
+  invoiceNumber?: string;
+  staffName: string;
+}): { item: InventoryItem; supplier?: SupplierRecord } {
+  const store = getStore();
+  const item = store.inventory.find((i) => i.id === input.inventoryId);
+  if (!item) throw new Error("Inventory item not found");
+
+  const qty = Math.max(0.01, Number(input.quantity));
+  const unitCost =
+    typeof input.unitCost === "number" && input.unitCost >= 0
+      ? input.unitCost
+      : item.costPerUnit;
+
+  item.quantity = Math.round((item.quantity + qty) * 100) / 100;
+  item.costPerUnit = unitCost;
+  item.lastRestockedAt = new Date().toISOString();
+
+  let matchedSupplier: SupplierRecord | undefined;
+  if (input.supplierId && store.suppliers) {
+    matchedSupplier = store.suppliers.find((s) => s.id === input.supplierId);
+    if (matchedSupplier) {
+      item.supplierName = matchedSupplier.name;
+      matchedSupplier.totalPurchases =
+        Math.round((matchedSupplier.totalPurchases + qty * unitCost) * 100) /
+        100;
+      matchedSupplier.lastPurchaseAt = item.lastRestockedAt;
+    }
+  }
+
+  const invoiceNote = input.invoiceNumber?.trim()
+    ? `Invoice #${input.invoiceNumber.trim()}`
+    : "Purchase entry";
+  store.stockMovements.push({
+    id: store.nextIds.stockMovement++,
+    outletId: item.outletId,
+    inventoryId: item.id,
+    itemName: item.name,
+    type: "purchase",
+    delta: qty,
+    reason: `${invoiceNote} • ${item.supplierName || "Supplier"} (₹${unitCost}/${item.unit})`,
+    staffName: input.staffName,
+    createdAt: item.lastRestockedAt,
+  });
+
+  persistStore(store);
+  return { item, supplier: matchedSupplier };
+}
+
 /* ==================== CRM, COUPONS & CAMPAIGNS (MODULE K) ==================== */
+
+export function getCustomerOrderHistory(phone: string): {
+  customer: CustomerProfile | null;
+  orders: OrderRecord[];
+  feedback: FeedbackRecord[];
+} {
+  const clean = phone.replace(/\D/g, "").slice(-10);
+  const store = getStore();
+  const customer = clean
+    ? store.customers.find((c) => c.phone === clean) || null
+    : null;
+  const orders = clean
+    ? [...store.orders]
+        .filter((o) => o.customerPhone.replace(/\D/g, "").slice(-10) === clean)
+        .sort(
+          (a, b) =>
+            new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()
+        )
+    : [];
+  const feedback = clean
+    ? store.feedback.filter(
+        (f) => f.customerPhone.replace(/\D/g, "").slice(-10) === clean
+      )
+    : [];
+  return { customer, orders, feedback };
+}
 
 export function getCustomerByPhone(phone: string): CustomerProfile | null {
   const clean = phone.replace(/\D/g, "").slice(-10);
   if (!clean) return null;
   return getStore().customers.find((c) => c.phone === clean) || null;
+}
+
+export function updateCustomerProfile(input: {
+  phone: string;
+  name?: string;
+  birthDate?: string;
+  optedInPromo?: boolean;
+}): CustomerProfile {
+  const clean = input.phone.replace(/\D/g, "").slice(-10);
+  if (clean.length < 10) {
+    throw new Error("Valid 10-digit mobile number is required");
+  }
+  const store = getStore();
+  let customer = store.customers.find((c) => c.phone === clean);
+  if (!customer) {
+    customer = {
+      phone: clean,
+      name: (input.name || "Cafe Guest").trim(),
+      loyaltyPoints: 0,
+      totalVisits: 0,
+      totalSpent: 0,
+      optedInPromo: input.optedInPromo ?? true,
+      birthDate: (input.birthDate || "").trim(),
+      lastVisitAt: new Date().toISOString(),
+    };
+    store.customers.push(customer);
+  } else {
+    if (input.name?.trim()) customer.name = input.name.trim();
+    if (input.birthDate !== undefined) {
+      customer.birthDate = input.birthDate.trim();
+    }
+    if (typeof input.optedInPromo === "boolean") {
+      customer.optedInPromo = input.optedInPromo;
+    }
+  }
+  persistStore(store);
+  return customer;
+}
+
+export function getPrintJobs(
+  outletId?: string,
+  status?: PrintJobRecord["status"]
+): PrintJobRecord[] {
+  const store = getStore();
+  return [...(store.printJobs || [])]
+    .filter((pj) => {
+      if (outletId && pj.outletId !== outletId) return false;
+      if (status && pj.status !== status) return false;
+      return true;
+    })
+    .sort((a, b) => b.id - a.id)
+    .slice(0, 60);
+}
+
+export function enqueuePrintJob(input: {
+  outletId?: string;
+  jobType: "kot" | "receipt";
+  targetPrinter: "kitchen" | "counter";
+  orderNumber: string;
+  payload: Record<string, unknown>;
+}): PrintJobRecord {
+  const store = getStore();
+  if (!store.printJobs) store.printJobs = [];
+  if (!store.nextIds.printJob) {
+    store.nextIds.printJob =
+      Math.max(0, ...store.printJobs.map((p) => p.id)) + 1;
+  }
+  const job: PrintJobRecord = {
+    id: store.nextIds.printJob++,
+    outletId: input.outletId || "OUT-01",
+    jobType: input.jobType,
+    targetPrinter: input.targetPrinter,
+    orderNumber: input.orderNumber,
+    payload: input.payload,
+    status: "queued",
+    createdAt: new Date().toISOString(),
+    printedAt: null,
+  };
+  store.printJobs.push(job);
+  if (store.printJobs.length > 200) {
+    store.printJobs = store.printJobs.slice(-200);
+  }
+  persistStore(store);
+  return job;
+}
+
+export function updatePrintJobStatus(
+  id: number,
+  status: PrintJobRecord["status"]
+): PrintJobRecord | null {
+  const store = getStore();
+  const job = (store.printJobs || []).find((p) => p.id === id);
+  if (!job) return null;
+  job.status = status;
+  if (status === "printed") {
+    job.printedAt = new Date().toISOString();
+  }
+  persistStore(store);
+  return job;
 }
 
 export function getCustomers(): CustomerProfile[] {
@@ -2205,12 +2957,20 @@ export function getStaff(outletId?: string): Omit<StaffAccount, "password">[] {
 
 export function authenticateStaff(
   email: string,
-  password: string
+  password: string,
+  explicitCafeId?: string
 ): StaffAccount | null {
+  const store = getStore(explicitCafeId);
   const normalized = email.trim().toLowerCase();
-  const match = getStore().staff.find(
-    (s) => s.email.trim().toLowerCase() === normalized && s.password === password
+  const match = store.staff.find(
+    (s) =>
+      s.email.trim().toLowerCase() === normalized &&
+      verifyPassword(password, s.password)
   );
+  if (match && !isHashedPassword(match.password)) {
+    match.password = hashPassword(password);
+    persistStore(store);
+  }
   return match || null;
 }
 
@@ -2232,7 +2992,7 @@ export function createStaffAccount(input: {
     outletId: input.outletId || "OUT-01",
     name: input.name.trim(),
     email,
-    password: input.password || "staff123",
+    password: hashPassword(input.password || "staff123"),
     role: input.role,
     assignedSection: input.assignedSection.trim() || "General",
     isClockedIn: false,
@@ -2356,12 +3116,67 @@ export function getPetpoojaLogs(): PetpoojaSyncLog[] {
 
 /* ==================== OWNER REPORTS & ANALYTICS (MODULE M & O) ==================== */
 
-export function getAnalyticsSummary(outletId?: string): AnalyticsSummary {
+export function getAnalyticsSummary(
+  outletId?: string,
+  filter?: AnalyticsRangeFilter
+): AnalyticsSummary {
   const store = getStore();
-  const scopedOrders = store.orders.filter(
-    (o) => !outletId || o.outletId === outletId
-  );
+  const range = filter?.range || "all";
+
+  const now = new Date();
+  let startMs = 0;
+  let endMs = Number.MAX_SAFE_INTEGER;
+  let rangeLabel = "All Time";
+
+  if (range === "today") {
+    const start = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+    startMs = start.getTime();
+    rangeLabel = "Today";
+  } else if (range === "week") {
+    startMs = now.getTime() - 7 * 24 * 60 * 60 * 1000;
+    rangeLabel = "Last 7 Days";
+  } else if (range === "month") {
+    startMs = now.getTime() - 30 * 24 * 60 * 60 * 1000;
+    rangeLabel = "Last 30 Days";
+  } else if (range === "custom" && (filter?.from || filter?.to)) {
+    if (filter.from) {
+      startMs = new Date(`${filter.from}T00:00:00`).getTime() || 0;
+    }
+    if (filter.to) {
+      endMs = new Date(`${filter.to}T23:59:59.999`).getTime() || endMs;
+    }
+    rangeLabel = `${filter.from || "..."} to ${filter.to || "Now"}`;
+  }
+
+  const scopedOrders = store.orders.filter((o) => {
+    if (outletId && o.outletId !== outletId) return false;
+    const t = new Date(o.createdAt).getTime();
+    return t >= startMs && t <= endMs;
+  });
+
   const nonCancelled = scopedOrders.filter((o) => o.status !== "cancelled");
+  const realCancelled = scopedOrders.filter(
+    (o) =>
+      o.status === "cancelled" &&
+      !(o.cancelReason || "").startsWith("Merged into ")
+  );
+  const cancelledOrdersCount = realCancelled.length;
+  const cancelledRevenueLost = Math.round(
+    realCancelled.reduce((s, o) => s + o.totalAmount, 0)
+  );
+  const cancelledOrders: CancelledOrderSummary[] = realCancelled
+    .slice(-50)
+    .reverse()
+    .map((o) => ({
+      id: o.id,
+      orderNumber: o.orderNumber,
+      tableCode: o.tableCode,
+      customerName: o.customerName,
+      totalAmount: o.totalAmount,
+      cancelReason: o.cancelReason || "Cancelled",
+      createdAt: o.createdAt,
+    }));
+
   const todayRevenue = nonCancelled.reduce((s, o) => s + o.totalAmount, 0);
   const todayOrders = nonCancelled.length;
   const avgOrderValue =
@@ -2385,9 +3200,11 @@ export function getAnalyticsSummary(outletId?: string): AnalyticsSummary {
       o.petpoojaSyncStatus === "pending" || o.petpoojaSyncStatus === "failed"
   ).length;
 
-  const scopedFeedback = store.feedback.filter(
-    (f) => !outletId || f.outletId === outletId
-  );
+  const scopedFeedback = store.feedback.filter((f) => {
+    if (outletId && f.outletId !== outletId) return false;
+    const t = new Date(f.createdAt).getTime();
+    return t >= startMs && t <= endMs;
+  });
   const avgRating =
     scopedFeedback.length > 0
       ? Math.round(
@@ -2410,9 +3227,12 @@ export function getAnalyticsSummary(outletId?: string): AnalyticsSummary {
   const lowStockCount = scopedInventory.filter(
     (i) => i.quantity <= i.minThreshold
   ).length;
-  const wastageEventsCount = store.stockMovements.filter(
-    (m) => (!outletId || m.outletId === outletId) && m.type === "wastage"
-  ).length;
+  const wastageEventsCount = store.stockMovements.filter((m) => {
+    if (outletId && m.outletId !== outletId) return false;
+    if (m.type !== "wastage") return false;
+    const t = new Date(m.createdAt).getTime();
+    return t >= startMs && t <= endMs;
+  }).length;
 
   const dineInOrders = nonCancelled.filter((o) => o.orderType === "dine_in").length;
   const takeawayOrders = nonCancelled.filter(
@@ -2442,23 +3262,67 @@ export function getAnalyticsSummary(outletId?: string): AnalyticsSummary {
       };
     });
 
-  const itemAgg = new Map<string, { quantity: number; revenue: number }>();
+  const menuCatById = new Map(
+    store.menuItems.map((m) => [m.id, m.categoryName])
+  );
+  const itemAgg = new Map<
+    string,
+    { categoryName: string; quantity: number; revenue: number }
+  >();
+  const catAgg = new Map<string, { quantity: number; revenue: number }>();
+  let totalItemSalesRevenue = 0;
+
   for (const o of nonCancelled) {
     for (const line of o.items) {
-      const cur = itemAgg.get(line.itemName) || { quantity: 0, revenue: 0 };
-      cur.quantity += line.quantity;
-      cur.revenue += line.lineTotal;
-      itemAgg.set(line.itemName, cur);
+      const catName = menuCatById.get(line.menuItemId) || "Other";
+      const curItem = itemAgg.get(line.itemName) || {
+        categoryName: catName,
+        quantity: 0,
+        revenue: 0,
+      };
+      curItem.quantity += line.quantity;
+      curItem.revenue += line.lineTotal;
+      itemAgg.set(line.itemName, curItem);
+
+      const curCat = catAgg.get(catName) || { quantity: 0, revenue: 0 };
+      curCat.quantity += line.quantity;
+      curCat.revenue += line.lineTotal;
+      catAgg.set(catName, curCat);
+
+      totalItemSalesRevenue += line.lineTotal;
     }
   }
-  const topItems = Array.from(itemAgg.entries())
-    .sort((a, b) => b[1].quantity - a[1].quantity || b[1].revenue - a[1].revenue)
-    .slice(0, 5)
+
+  const itemSales: ItemSalesRow[] = Array.from(itemAgg.entries())
+    .sort((a, b) => b[1].revenue - a[1].revenue || b[1].quantity - a[1].quantity)
     .map(([name, stats]) => ({
       name,
+      categoryName: stats.categoryName,
       quantity: stats.quantity,
       revenue: Math.round(stats.revenue),
+      sharePercent:
+        totalItemSalesRevenue > 0
+          ? Math.round((stats.revenue / totalItemSalesRevenue) * 100)
+          : 0,
     }));
+
+  const categorySales: CategorySalesRow[] = Array.from(catAgg.entries())
+    .sort((a, b) => b[1].revenue - a[1].revenue)
+    .map(([categoryName, stats]) => ({
+      categoryName,
+      quantity: stats.quantity,
+      revenue: Math.round(stats.revenue),
+      sharePercent:
+        totalItemSalesRevenue > 0
+          ? Math.round((stats.revenue / totalItemSalesRevenue) * 100)
+          : 0,
+    }));
+
+  const topItems = itemSales.slice(0, 5).map((item) => ({
+    name: item.name,
+    quantity: item.quantity,
+    revenue: item.revenue,
+  }));
 
   const payAgg = new Map<string, { count: number; amount: number }>();
   for (const o of nonCancelled) {
@@ -2477,9 +3341,11 @@ export function getAnalyticsSummary(outletId?: string): AnalyticsSummary {
   );
 
   const outletComparison = store.outlets.map((outlet) => {
-    const oOrders = store.orders.filter(
-      (o) => o.outletId === outlet.id && o.status !== "cancelled"
-    );
+    const oOrders = store.orders.filter((o) => {
+      if (o.outletId !== outlet.id || o.status === "cancelled") return false;
+      const t = new Date(o.createdAt).getTime();
+      return t >= startMs && t <= endMs;
+    });
     const rev = Math.round(oOrders.reduce((s, o) => s + o.totalAmount, 0));
     const actTables = store.tables.filter(
       (t) => t.outletId === outlet.id && t.status !== "available"
@@ -2505,13 +3371,19 @@ export function getAnalyticsSummary(outletId?: string): AnalyticsSummary {
     avgRating,
     totalDiscounts,
     totalRefunds,
+    cancelledOrdersCount,
+    cancelledRevenueLost,
     lowStockCount,
     wastageEventsCount,
     dineInOrders,
     takeawayOrders,
     deliveryOrders,
+    rangeLabel,
     peakHours,
     topItems,
+    itemSales,
+    categorySales,
+    cancelledOrders,
     paymentBreakdown,
     outletComparison,
   };

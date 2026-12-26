@@ -1,38 +1,39 @@
 import { NextRequest, NextResponse } from "next/server";
-import { getAdminSession } from "@/lib/auth";
 import {
   createReservation,
-  ensureStoreReady,
   flushStoreToSupabase,
   getReservations,
   logActivity,
   updateReservation,
 } from "@/lib/db";
 import { publishRealtime } from "@/lib/events";
+import { withTenantContext } from "@/lib/tenant";
 import type { ReservationRecord } from "@/lib/types";
 
 export const dynamic = "force-dynamic";
 
 export async function GET(req: NextRequest) {
-  await ensureStoreReady();
-  const session = await getAdminSession();
-  if (!session) {
-    return NextResponse.json({ error: "Staff login required" }, { status: 401 });
-  }
-  const outletId = req.nextUrl.searchParams.get("outletId") || undefined;
-  return NextResponse.json({ reservations: getReservations(outletId) });
-}
-
-export async function POST(req: NextRequest) {
-  try {
-    await ensureStoreReady();
-    const session = await getAdminSession();
+  return withTenantContext(req, async ({ session }) => {
     if (!session) {
       return NextResponse.json(
         { error: "Staff login required" },
         { status: 401 }
       );
     }
+    const outletId = req.nextUrl.searchParams.get("outletId") || undefined;
+    return NextResponse.json({ reservations: getReservations(outletId) });
+  });
+}
+
+export async function POST(req: NextRequest) {
+  try {
+    return await withTenantContext(req, async ({ session }) => {
+      if (!session) {
+        return NextResponse.json(
+          { error: "Staff login required" },
+          { status: 401 }
+        );
+      }
     const body = (await req.json()) as {
       outletId?: string;
       guestName: string;
@@ -64,6 +65,7 @@ export async function POST(req: NextRequest) {
     publishRealtime("table_updated", reservation.tableCode || undefined);
     await flushStoreToSupabase();
     return NextResponse.json({ reservation }, { status: 201 });
+    });
   } catch (err) {
     return NextResponse.json(
       {
@@ -77,14 +79,13 @@ export async function POST(req: NextRequest) {
 
 export async function PATCH(req: NextRequest) {
   try {
-    await ensureStoreReady();
-    const session = await getAdminSession();
-    if (!session) {
-      return NextResponse.json(
-        { error: "Staff login required" },
-        { status: 401 }
-      );
-    }
+    return await withTenantContext(req, async ({ session }) => {
+      if (!session) {
+        return NextResponse.json(
+          { error: "Staff login required" },
+          { status: 401 }
+        );
+      }
     const body = (await req.json()) as {
       id: number;
       status?: ReservationRecord["status"];
@@ -114,6 +115,7 @@ export async function PATCH(req: NextRequest) {
     publishRealtime("table_updated", reservation.tableCode || undefined);
     await flushStoreToSupabase();
     return NextResponse.json({ reservation });
+    });
   } catch (err) {
     return NextResponse.json(
       {

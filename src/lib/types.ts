@@ -70,10 +70,22 @@ export interface SelectedCustomization {
   priceDelta: number;
 }
 
+export interface CafeTenantInfo {
+  id: string;
+  slug: string;
+  name: string;
+  plan: string;
+  isActive: boolean;
+}
+
 export interface CafeSettings {
+  cafeId?: string;
+  cafeSlug?: string;
+  plan?: string;
   cafeName: string;
   tagline: string;
   poweredBy: string;
+  logoUrl?: string;
   gstRate: number;
   serviceChargeRate: number;
   upiVpa: string;
@@ -121,6 +133,7 @@ export interface MenuItem {
   categoryId: number;
   categoryName: string;
   station: KitchenStation;
+  itemNumber: string;
   petpoojaItemId: string;
   name: string;
   description: string;
@@ -130,6 +143,8 @@ export interface MenuItem {
   isVeg: boolean;
   isAvailable: boolean;
   isBestseller: boolean;
+  isCombo?: boolean;
+  comboSummary?: string;
   prepTimeMins: number;
   customizations: CustomizationGroup[];
 }
@@ -138,6 +153,7 @@ export interface OrderItemRecord {
   id: number;
   orderId: number;
   menuItemId: number;
+  itemNumber?: string;
   itemName: string;
   station: KitchenStation;
   unitPrice: number;
@@ -334,7 +350,20 @@ export interface CustomerProfile {
   totalVisits: number;
   totalSpent: number;
   optedInPromo: boolean;
+  birthDate?: string;
   lastVisitAt: string;
+}
+
+export interface PrintJobRecord {
+  id: number;
+  outletId: string;
+  jobType: "kot" | "receipt";
+  targetPrinter: "kitchen" | "counter";
+  orderNumber: string;
+  payload: Record<string, unknown>;
+  status: "queued" | "printed" | "failed";
+  createdAt: string;
+  printedAt: string | null;
 }
 
 export interface PetpoojaSyncLog {
@@ -357,6 +386,50 @@ export interface OutletComparisonRow {
   activeTables: number;
 }
 
+export interface SupplierRecord {
+  id: number;
+  outletId: string;
+  name: string;
+  phone: string;
+  email: string;
+  gstin: string;
+  category: string;
+  notes: string;
+  totalPurchases: number;
+  lastPurchaseAt: string | null;
+}
+
+export interface CategorySalesRow {
+  categoryName: string;
+  quantity: number;
+  revenue: number;
+  sharePercent: number;
+}
+
+export interface ItemSalesRow {
+  name: string;
+  categoryName: string;
+  quantity: number;
+  revenue: number;
+  sharePercent: number;
+}
+
+export interface CancelledOrderSummary {
+  id: number;
+  orderNumber: string;
+  tableCode: string;
+  customerName: string;
+  totalAmount: number;
+  cancelReason: string;
+  createdAt: string;
+}
+
+export interface AnalyticsRangeFilter {
+  range?: "today" | "week" | "month" | "all" | "custom";
+  from?: string;
+  to?: string;
+}
+
 export interface AnalyticsSummary {
   todayRevenue: number;
   todayOrders: number;
@@ -368,13 +441,19 @@ export interface AnalyticsSummary {
   avgRating: number;
   totalDiscounts: number;
   totalRefunds: number;
+  cancelledOrdersCount: number;
+  cancelledRevenueLost: number;
   lowStockCount: number;
   wastageEventsCount: number;
   dineInOrders: number;
   takeawayOrders: number;
   deliveryOrders: number;
+  rangeLabel: string;
   peakHours: { hourLabel: string; orders: number; revenue: number }[];
   topItems: { name: string; quantity: number; revenue: number }[];
+  itemSales: ItemSalesRow[];
+  categorySales: CategorySalesRow[];
+  cancelledOrders: CancelledOrderSummary[];
   paymentBreakdown: { method: string; count: number; amount: number }[];
   outletComparison: OutletComparisonRow[];
 }

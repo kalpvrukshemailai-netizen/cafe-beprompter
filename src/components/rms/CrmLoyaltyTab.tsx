@@ -1,11 +1,21 @@
 "use client";
 
-import { Gift, Megaphone, Star, Tag, Users } from "lucide-react";
+import {
+  Cake,
+  Gift,
+  History,
+  Megaphone,
+  Star,
+  Tag,
+  Users,
+  X,
+} from "lucide-react";
 import { useState } from "react";
 import type {
   CouponRecord,
   CustomerProfile,
   FeedbackRecord,
+  OrderRecord,
   PromoCampaignLog,
 } from "@/lib/types";
 
@@ -39,6 +49,32 @@ export function CrmLoyaltyTab({
   const [campChannel, setCampChannel] = useState<"whatsapp" | "sms">(
     "whatsapp"
   );
+  const [historyModal, setHistoryModal] = useState<{
+    customer: CustomerProfile;
+    orders: OrderRecord[];
+    feedback: FeedbackRecord[];
+  } | null>(null);
+  const [loadingHistory, setLoadingHistory] = useState(false);
+
+  const handleOpenHistory = async (customer: CustomerProfile) => {
+    setLoadingHistory(true);
+    try {
+      const res = await fetch(
+        `/api/customers?phone=${encodeURIComponent(customer.phone)}&includeOrders=1`,
+        { cache: "no-store" }
+      );
+      if (res.ok) {
+        const data = await res.json();
+        setHistoryModal({
+          customer: data.customer || customer,
+          orders: data.orders || [],
+          feedback: data.feedback || [],
+        });
+      }
+    } finally {
+      setLoadingHistory(false);
+    }
+  };
 
   const handleCreateCoupon = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -239,6 +275,54 @@ export function CrmLoyaltyTab({
             </div>
           ))}
         </div>
+
+        {/* Birthday Club Alerts */}
+        {(() => {
+          const currentMonth = String(new Date().getMonth() + 1).padStart(2, "0");
+          const bdayGuests = customers.filter(
+            (c) => c.birthDate && c.birthDate.slice(5, 7) === currentMonth
+          );
+          return (
+            <div className="rounded-xl border border-amber-200 bg-amber-50 p-3 text-xs">
+              <div className="flex items-center justify-between gap-2">
+                <span className="flex items-center gap-1.5 font-bold text-amber-950">
+                  <Cake className="h-4 w-4 text-amber-800" />
+                  Birthday Offers This Month ({bdayGuests.length})
+                </span>
+                <button
+                  type="button"
+                  onClick={async () => {
+                    const res = await fetch("/api/campaigns", {
+                      method: "POST",
+                      headers: { "Content-Type": "application/json" },
+                      body: JSON.stringify({
+                        title: "Happy Birthday 20% Off Treat",
+                        message:
+                          "Happy Birthday from our cafe! Enjoy 20% off your celebration coffee & dessert this week.",
+                        channel: "whatsapp",
+                      }),
+                    });
+                    if (res.ok) {
+                      await onRefresh();
+                      onNotify("Birthday offer broadcast sent!");
+                    }
+                  }}
+                  className="rounded-lg bg-amber-800 px-2.5 py-1 text-[11px] font-bold text-white"
+                >
+                  Send Birthday Offer
+                </button>
+              </div>
+              {bdayGuests.length > 0 && (
+                <p className="mt-1.5 text-[11px] text-amber-900">
+                  Celebrating:{" "}
+                  {bdayGuests
+                    .map((g) => `${g.name} (${g.birthDate?.slice(5)})`)
+                    .join(", ")}
+                </p>
+              )}
+            </div>
+          );
+        })()}
       </section>
 
       {/* Customer CRM List */}
@@ -251,7 +335,7 @@ export function CrmLoyaltyTab({
           {customers.map((c) => (
             <div
               key={c.phone}
-              className="flex items-center justify-between rounded-xl border border-stone-100 bg-stone-50 px-3 py-2"
+              className="flex items-center justify-between gap-2 rounded-xl border border-stone-100 bg-stone-50 px-3 py-2.5"
             >
               <div>
                 <p className="font-bold text-stone-900">
@@ -266,11 +350,22 @@ export function CrmLoyaltyTab({
                   +91 {c.phone} • {c.totalVisits} visits
                 </p>
               </div>
-              <div className="text-right">
-                <p className="inline-flex items-center gap-1 font-bold text-amber-800">
-                  <Gift className="h-3 w-3" /> {c.loyaltyPoints} pts
-                </p>
-                <p className="text-[11px] text-stone-500">₹{c.totalSpent} LTV</p>
+              <div className="flex items-center gap-3 text-right">
+                <div>
+                  <p className="inline-flex items-center gap-1 font-bold text-amber-800">
+                    <Gift className="h-3 w-3" /> {c.loyaltyPoints} pts
+                  </p>
+                  <p className="text-[11px] text-stone-500">₹{c.totalSpent} LTV</p>
+                </div>
+                <button
+                  type="button"
+                  disabled={loadingHistory}
+                  onClick={() => handleOpenHistory(c)}
+                  className="inline-flex items-center gap-1 rounded-lg border border-stone-200 bg-white px-2.5 py-1.5 text-[11px] font-bold text-stone-800 hover:bg-stone-100"
+                >
+                  <History className="h-3 w-3 text-amber-800" />
+                  Orders
+                </button>
               </div>
             </div>
           ))}
@@ -302,6 +397,73 @@ export function CrmLoyaltyTab({
           ))}
         </div>
       </section>
+
+      {/* Customer Order History Drawer / Modal */}
+      {historyModal && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4">
+          <div className="max-h-[85vh] w-full max-w-lg overflow-y-auto rounded-3xl bg-white p-5 shadow-2xl">
+            <div className="flex items-start justify-between border-b border-stone-100 pb-3">
+              <div>
+                <h3 className="text-base font-extrabold text-stone-900">
+                  {historyModal.customer.name}
+                </h3>
+                <p className="text-xs text-stone-500">
+                  +91 {historyModal.customer.phone} •{" "}
+                  {historyModal.customer.totalVisits} visits • ₹
+                  {historyModal.customer.totalSpent} spent •{" "}
+                  {historyModal.customer.loyaltyPoints} pts
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setHistoryModal(null)}
+                className="rounded-full bg-stone-100 p-1.5 text-stone-600"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            <div className="mt-4 space-y-3 text-xs">
+              <p className="font-bold uppercase tracking-wide text-stone-500">
+                Past Orders ({historyModal.orders.length})
+              </p>
+              {historyModal.orders.length === 0 ? (
+                <p className="text-stone-500">No itemized orders recorded yet.</p>
+              ) : (
+                historyModal.orders.map((ord) => (
+                  <div
+                    key={ord.id}
+                    className="rounded-2xl border border-stone-200 bg-stone-50 p-3"
+                  >
+                    <div className="flex items-center justify-between font-bold text-stone-900">
+                      <span>
+                        {ord.orderNumber} • {ord.tableCode} (
+                        {ord.orderType === "takeaway" ? "Parcel" : "Dine-In"})
+                      </span>
+                      <span>₹{ord.totalAmount}</span>
+                    </div>
+                    <p className="mt-0.5 text-[11px] text-stone-500">
+                      {new Date(ord.createdAt).toLocaleString()} •{" "}
+                      <span className="uppercase">{ord.status}</span> •{" "}
+                      <span className="uppercase">{ord.paymentStatus}</span>
+                    </p>
+                    <ul className="mt-2 space-y-0.5 border-t border-stone-200 pt-1.5 text-[11px] text-stone-700">
+                      {ord.items.map((l) => (
+                        <li key={l.id} className="flex justify-between">
+                          <span>
+                            {l.quantity}× {l.itemName}
+                          </span>
+                          <span>₹{l.lineTotal}</span>
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
+                ))
+              )}
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

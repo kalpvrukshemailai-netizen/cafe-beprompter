@@ -29,6 +29,7 @@ import {
 } from "lucide-react";
 import Link from "next/link";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { CafeLogo } from "./CafeLogo";
 import { MenuImage } from "./MenuImage";
 import { QrScanner } from "./QrScanner";
 import type { CustomerQueueSummary } from "@/lib/queue";
@@ -133,6 +134,8 @@ export function CustomerTableClient({
   const [loyaltyProfile, setLoyaltyProfile] = useState<CustomerProfile | null>(
     null
   );
+  const [birthDate, setBirthDate] = useState("");
+  const [savingBirthday, setSavingBirthday] = useState(false);
   const [redeemPoints, setRedeemPoints] = useState(false);
   const [couponCode, setCouponCode] = useState("");
   const [checkoutPaymentMethod, setCheckoutPaymentMethod] = useState<
@@ -179,6 +182,14 @@ export function CustomerTableClient({
   const [toast, setToast] = useState<string | null>(null);
   const [sseConnected, setSseConnected] = useState(false);
 
+  const activeCafeId = settings.cafeId || "default";
+  const activeCafeSlug = settings.cafeSlug || "roast-ritual";
+  const tenantQuery =
+    activeCafeId !== "default"
+      ? `cafeId=${encodeURIComponent(activeCafeId)}`
+      : "";
+  const trackedStorageKey = `${TRACKED_ORDERS_KEY}_${activeCafeId}`;
+
   const showToast = useCallback((msg: string) => {
     setToast(msg);
     setTimeout(() => {
@@ -192,13 +203,17 @@ export function CustomerTableClient({
         trackedIdsRef.current.length > 0
           ? `&orderIds=${encodeURIComponent(trackedIdsRef.current.join(","))}`
           : "";
+      const cafeParam = tenantQuery ? `&${tenantQuery}` : "";
       const [tableRes, menuRes, queueRes] = await Promise.all([
-        fetch(`/api/tables/${encodeURIComponent(table.code)}`, {
+        fetch(
+          `/api/tables/${encodeURIComponent(table.code)}${tenantQuery ? `?${tenantQuery}` : ""}`,
+          { cache: "no-store" }
+        ),
+        fetch(`/api/menu${tenantQuery ? `?${tenantQuery}` : ""}`, {
           cache: "no-store",
         }),
-        fetch("/api/menu", { cache: "no-store" }),
         fetch(
-          `/api/queue?outletId=${encodeURIComponent(table.outletId || "OUT-01")}${trackedQuery}`,
+          `/api/queue?outletId=${encodeURIComponent(table.outletId || "OUT-01")}${cafeParam}${trackedQuery}`,
           { cache: "no-store" }
         ),
       ]);
@@ -243,11 +258,11 @@ export function CustomerTableClient({
     } catch {
       // ignore transient network errors
     }
-  }, [table.code, table.outletId]);
+  }, [table.code, table.outletId, tenantQuery]);
 
   useEffect(() => {
     try {
-      const raw = window.localStorage.getItem(TRACKED_ORDERS_KEY);
+      const raw = window.localStorage.getItem(trackedStorageKey);
       if (raw) {
         const parsed = JSON.parse(raw);
         if (Array.isArray(parsed)) {
@@ -260,12 +275,12 @@ export function CustomerTableClient({
       // ignore storage errors
     }
     void refreshTableState();
-  }, [refreshTableState]);
+  }, [refreshTableState, trackedStorageKey]);
 
-  // Real-time SSE listener scoped to this table + global queue updates + 5s poll fallback
+  // Real-time SSE listener scoped to this cafe & table + global queue updates + 5s poll fallback
   useEffect(() => {
     const es = new EventSource(
-      `/api/events?tableCode=${encodeURIComponent(table.code)}&includeQueue=1`
+      `/api/events?tableCode=${encodeURIComponent(table.code)}&includeQueue=1${tenantQuery ? `&${tenantQuery}` : ""}`
     );
     es.onopen = () => setSseConnected(true);
     es.onerror = () => setSseConnected(false);
@@ -286,16 +301,17 @@ export function CustomerTableClient({
       es.close();
       clearInterval(poll);
     };
-  }, [table.code, refreshTableState]);
+  }, [table.code, tenantQuery, refreshTableState]);
 
   // Lookup loyalty points when 10-digit phone is entered
   useEffect(() => {
     const clean = customerPhone.replace(/\D/g, "");
     if (clean.length === 10) {
-      fetch(`/api/customers?phone=${clean}`)
+      fetch(`/api/customers?phone=${clean}${tenantQuery ? `&${tenantQuery}` : ""}`)
         .then((r) => r.json())
         .then((d) => {
           setLoyaltyProfile(d.customer || null);
+          if (d.customer?.birthDate) setBirthDate(d.customer.birthDate);
           if (d.customer?.name && !customerName) {
             setCustomerName(d.customer.name);
           }
@@ -305,7 +321,7 @@ export function CustomerTableClient({
       setLoyaltyProfile(null);
       setRedeemPoints(false);
     }
-  }, [customerPhone, customerName]);
+  }, [customerPhone, customerName, tenantQuery]);
 
   const filteredItems = useMemo(() => {
     return items.filter((item) => {
@@ -318,6 +334,7 @@ export function CustomerTableClient({
         const q = searchQuery.toLowerCase();
         return (
           item.name.toLowerCase().includes(q) ||
+          (item.itemNumber || "").toLowerCase().includes(q) ||
           item.description.toLowerCase().includes(q) ||
           item.categoryName.toLowerCase().includes(q)
         );
@@ -461,6 +478,8 @@ export function CustomerTableClient({
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
+          cafeId: activeCafeId,
+          cafeSlug: activeCafeSlug,
           outletId: table.outletId || "OUT-01",
           orderType: orderMode,
           tableCode: orderMode === "dine_in" ? table.code : undefined,
@@ -489,7 +508,7 @@ export function CustomerTableClient({
         trackedIdsRef.current = nextIds;
         try {
           window.localStorage.setItem(
-            TRACKED_ORDERS_KEY,
+            trackedStorageKey,
             JSON.stringify(nextIds)
           );
         } catch {
@@ -524,6 +543,7 @@ export function CustomerTableClient({
             method: "PATCH",
             headers: { "Content-Type": "application/json" },
             body: JSON.stringify({
+              cafeId: activeCafeId,
               paymentAction: "initiate_upi",
               paymentAmount: shareToPay,
             }),
@@ -572,6 +592,7 @@ export function CustomerTableClient({
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
+          cafeId: activeCafeId,
           tableCode: table.code,
           requestType,
           note: waiterNote,
@@ -596,6 +617,7 @@ export function CustomerTableClient({
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
+          cafeId: activeCafeId,
           status: "cancelled",
           customerCancel: true,
           orderNumber: order.orderNumber,
@@ -673,6 +695,7 @@ export function CustomerTableClient({
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
+          cafeId: activeCafeId,
           paymentAction: "initiate_upi",
           paymentAmount: overrideAmount,
         }),
@@ -710,12 +733,14 @@ export function CustomerTableClient({
         body: JSON.stringify(
           isPartial
             ? {
+                cafeId: activeCafeId,
                 paymentAction: "record_payment",
                 paymentMethod: "upi",
                 paymentAmount: upiModal.amount,
                 paymentNote: "Split share UPI payment",
               }
             : {
+                cafeId: activeCafeId,
                 paymentAction: "mark_paid",
                 paymentMethod: "upi",
               }
@@ -744,7 +769,10 @@ export function CustomerTableClient({
           fetch(`/api/orders/${o.id}`, {
             method: "PATCH",
             headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ paymentAction: "pay_cash" }),
+            body: JSON.stringify({
+              cafeId: activeCafeId,
+              paymentAction: "pay_cash",
+            }),
           })
         )
       );
@@ -763,6 +791,7 @@ export function CustomerTableClient({
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
+        cafeId: activeCafeId,
         orderId: orders[0]?.id ?? null,
         tableCode: table.code,
         customerName: customerName || orders[0]?.customerName || "Guest",
@@ -845,10 +874,24 @@ export function CustomerTableClient({
                   Live
                 </span>
               </div>
-              <h1 className="mt-1 text-lg font-bold tracking-tight text-stone-900">
-                {settings.cafeName}
-              </h1>
-              <p className="text-xs text-stone-500">{settings.tagline}</p>
+              <div className="mt-1.5 flex items-center gap-2">
+                {settings.logoUrl && (
+                  <CafeLogo
+                    logoUrl={settings.logoUrl}
+                    cafeName={settings.cafeName}
+                    className="h-9 w-9 rounded-xl"
+                    iconClassName="h-4 w-4"
+                  />
+                )}
+                <div className="min-w-0">
+                  <h1 className="truncate text-lg font-bold tracking-tight text-stone-900">
+                    {settings.cafeName}
+                  </h1>
+                  <p className="truncate text-xs text-stone-500">
+                    {settings.tagline}
+                  </p>
+                </div>
+              </div>
             </div>
 
             <div className="flex shrink-0 flex-col items-end gap-1.5">
@@ -860,7 +903,7 @@ export function CustomerTableClient({
                 Call Waiter
               </button>
               <Link
-                href="/"
+                href={activeCafeId !== "default" ? `/c/${encodeURIComponent(activeCafeSlug)}` : "/"}
                 className="text-[10px] font-medium text-stone-400 underline-offset-2 hover:text-stone-700 hover:underline"
               >
                 Scan Table QR
@@ -1071,7 +1114,10 @@ export function CustomerTableClient({
                       }`}
                     >
                       <div className="min-w-0 flex-1">
-                        <div className="flex items-center gap-1.5">
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <span className="rounded bg-stone-100 px-1.5 py-0.5 font-mono text-[10px] font-bold text-stone-700">
+                            #{item.itemNumber || item.id}
+                          </span>
                           <span
                             className={`inline-flex h-3.5 w-3.5 items-center justify-center rounded-xs border ${
                               item.isVeg
@@ -1090,6 +1136,11 @@ export function CustomerTableClient({
                               Bestseller
                             </span>
                           )}
+                          {item.isCombo && (
+                            <span className="rounded-full bg-purple-100 px-2 py-0.5 text-[10px] font-bold text-purple-900">
+                              Combo Deal
+                            </span>
+                          )}
                           <span className="inline-flex items-center gap-0.5 text-[10px] text-stone-400">
                             <Clock className="h-2.5 w-2.5" />
                             {item.prepTimeMins}m
@@ -1099,6 +1150,11 @@ export function CustomerTableClient({
                         <h3 className="mt-1 text-sm font-bold text-stone-900">
                           {item.name}
                         </h3>
+                        {item.isCombo && item.comboSummary && (
+                          <p className="mt-0.5 text-[11px] font-semibold text-purple-800">
+                            Includes: {item.comboSummary}
+                          </p>
+                        )}
                         <p className="mt-0.5 line-clamp-2 text-xs leading-relaxed text-stone-500">
                           {item.description}
                         </p>
@@ -1714,6 +1770,51 @@ export function CustomerTableClient({
                       <span className="block text-[10px] text-amber-200">
                         PTS (= ₹{loyaltyProfile.loyaltyPoints})
                       </span>
+                    </div>
+                  </div>
+                )}
+
+                {customerPhone.replace(/\D/g, "").length === 10 && (
+                  <div className="mt-3 rounded-xl border border-white/15 bg-white/10 p-3 text-xs">
+                    <label className="block text-[11px] font-semibold text-amber-200">
+                      Birthday (unlock free Birthday Treat offer!)
+                    </label>
+                    <div className="mt-1.5 flex gap-2">
+                      <input
+                        type="date"
+                        value={birthDate}
+                        onChange={(e) => setBirthDate(e.target.value)}
+                        className="flex-1 rounded-lg border border-white/20 bg-stone-900 px-2.5 py-1.5 text-xs text-white"
+                      />
+                      <button
+                        type="button"
+                        disabled={savingBirthday || !birthDate}
+                        onClick={async () => {
+                          setSavingBirthday(true);
+                          try {
+                            const r = await fetch("/api/customers", {
+                              method: "POST",
+                              headers: { "Content-Type": "application/json" },
+                              body: JSON.stringify({
+                                cafeId: activeCafeId,
+                                phone: customerPhone,
+                                name: customerName || undefined,
+                                birthDate,
+                              }),
+                            });
+                            if (r.ok) {
+                              const d = await r.json();
+                              setLoyaltyProfile(d.customer);
+                              showToast("Birthday saved! Watch for your Birthday Treat offer.");
+                            }
+                          } finally {
+                            setSavingBirthday(false);
+                          }
+                        }}
+                        className="rounded-lg bg-amber-500 px-3 py-1.5 text-xs font-bold text-stone-950 disabled:opacity-50"
+                      >
+                        {savingBirthday ? "Saving..." : "Save"}
+                      </button>
                     </div>
                   </div>
                 )}
