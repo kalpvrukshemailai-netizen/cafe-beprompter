@@ -139,7 +139,7 @@ export function CustomerTableClient({
   const [redeemPoints, setRedeemPoints] = useState(false);
   const [couponCode, setCouponCode] = useState("");
   const [checkoutPaymentMethod, setCheckoutPaymentMethod] = useState<
-    "upi" | "cash"
+    "upi" | "cash" | "pay_later"
   >("upi");
   const [checkoutSplitEnabled, setCheckoutSplitEnabled] = useState(false);
   const [checkoutSplitMode, setCheckoutSplitMode] = useState<
@@ -166,6 +166,7 @@ export function CustomerTableClient({
   const [customSplitAmount, setCustomSplitAmount] = useState("");
   const [upiModal, setUpiModal] = useState<{
     orderId: number;
+    orderIds?: number[];
     orderNumber: string;
     amount: number;
     upiUrl: string;
@@ -572,13 +573,15 @@ export function CustomerTableClient({
       setCheckoutSplitEnabled(false);
       setCheckoutCustomShare("");
       showToast(
-        checkoutPaymentMethod === "cash"
-          ? `Order ${data.order.orderNumber} placed! ${
-              checkoutSplitEnabled
-                ? `Split bill ready (₹${shareToPay} share) — pay at counter.`
-                : `Pay ₹${actualOrderTotal} cash at counter.`
-            }`
-          : `Order ${data.order.orderNumber} placed! Pay ₹${shareToPay} via UPI.`
+        checkoutPaymentMethod === "pay_later"
+          ? `Order ${data.order.orderNumber} sent to kitchen & added to your open bill!`
+          : checkoutPaymentMethod === "cash"
+            ? `Order ${data.order.orderNumber} placed! ${
+                checkoutSplitEnabled
+                  ? `Split bill ready (₹${shareToPay} share) — pay at counter.`
+                  : `Pay ₹${actualOrderTotal} cash at counter.`
+              }`
+            : `Order ${data.order.orderNumber} placed! Pay ₹${shareToPay} via UPI.`
       );
     } finally {
       setPlacingOrder(false);
@@ -687,7 +690,8 @@ export function CustomerTableClient({
 
   const handlePayUpiForOrder = async (
     order: OrderRecord,
-    overrideAmount?: number
+    overrideAmount?: number,
+    orderIds?: number[]
   ) => {
     setPayingBusy(true);
     try {
@@ -702,9 +706,13 @@ export function CustomerTableClient({
       });
       const data = await res.json();
       if (res.ok && data.upiQrDataUrl) {
+        const isMulti = Boolean(orderIds && orderIds.length > 1);
         setUpiModal({
           orderId: order.id,
-          orderNumber: order.orderNumber,
+          orderIds,
+          orderNumber: isMulti
+            ? `Combined Bill (${orderIds!.length} orders)`
+            : order.orderNumber,
           amount:
             overrideAmount && overrideAmount > 0
               ? overrideAmount
@@ -723,30 +731,51 @@ export function CustomerTableClient({
     if (!upiModal) return;
     setPayingBusy(true);
     try {
-      const targetOrder = orders.find((o) => o.id === upiModal.orderId);
-      const isPartial =
-        targetOrder &&
-        upiModal.amount < targetOrder.totalAmount - targetOrder.paidAmount;
-      const res = await fetch(`/api/orders/${upiModal.orderId}`, {
-        method: "PATCH",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(
-          isPartial
-            ? {
-                cafeId: activeCafeId,
-                paymentAction: "record_payment",
-                paymentMethod: "upi",
-                paymentAmount: upiModal.amount,
-                paymentNote: "Split share UPI payment",
-              }
-            : {
-                cafeId: activeCafeId,
-                paymentAction: "mark_paid",
-                paymentMethod: "upi",
-              }
-        ),
-      });
-      if (res.ok) {
+      const targetIds =
+        upiModal.orderIds && upiModal.orderIds.length > 0
+          ? upiModal.orderIds
+          : [upiModal.orderId];
+
+      let remainingToAllocate = upiModal.amount;
+      let anyOk = false;
+
+      for (const oid of targetIds) {
+        if (remainingToAllocate <= 0) break;
+        const targetOrder = orders.find((o) => o.id === oid);
+        const orderRemaining = targetOrder
+          ? Math.max(0, targetOrder.totalAmount - targetOrder.paidAmount)
+          : remainingToAllocate;
+        if (orderRemaining <= 0) continue;
+
+        const applied = Math.min(remainingToAllocate, orderRemaining);
+        const isPartial = applied < orderRemaining;
+
+        const res = await fetch(`/api/orders/${oid}`, {
+          method: "PATCH",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(
+            isPartial
+              ? {
+                  cafeId: activeCafeId,
+                  paymentAction: "record_payment",
+                  paymentMethod: "upi",
+                  paymentAmount: applied,
+                  paymentNote: "Split share UPI payment",
+                }
+              : {
+                  cafeId: activeCafeId,
+                  paymentAction: "mark_paid",
+                  paymentMethod: "upi",
+                }
+          ),
+        });
+        if (res.ok) {
+          anyOk = true;
+          remainingToAllocate -= applied;
+        }
+      }
+
+      if (anyOk) {
         showToast(
           `UPI payment ₹${upiModal.amount} confirmed for ${upiModal.orderNumber}!`
         );
@@ -1030,6 +1059,26 @@ export function CustomerTableClient({
         {/* TAB 1: DIGITAL MENU */}
         {activeTab === "menu" && (
           <main className="px-4 pt-3 pb-6">
+            {unpaidOrders.length > 0 && (
+              <div className="mb-3 flex items-center justify-between gap-2 rounded-2xl border border-amber-200 bg-amber-50 px-3.5 py-2.5 text-xs">
+                <div>
+                  <p className="font-bold text-amber-950">
+                    Open Running Bill • ₹{unpaidTotal} Due
+                  </p>
+                  <p className="text-[11px] text-amber-800">
+                    Add more items below and choose &ldquo;Continue Bill (Pay Later)&rdquo; or settle all at once.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setActiveTab("orders")}
+                  className="shrink-0 rounded-xl bg-amber-900 px-3 py-1.5 text-[11px] font-bold text-white hover:bg-amber-950"
+                >
+                  View Bill →
+                </button>
+              </div>
+            )}
+
             {/* Search & Dietary Filters */}
             <div className="relative">
               <Search className="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-stone-400" />
@@ -1446,7 +1495,8 @@ export function CustomerTableClient({
                           onClick={() =>
                             handlePayUpiForOrder(
                               unpaidOrders[0],
-                              activePayableShare
+                              activePayableShare,
+                              unpaidOrders.map((o) => o.id)
                             )
                           }
                           disabled={payingBusy}
@@ -1464,7 +1514,29 @@ export function CustomerTableClient({
                           Cash at Counter
                         </button>
                       </div>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setCheckoutPaymentMethod("pay_later");
+                          setActiveTab("menu");
+                          showToast("Add more items from Menu — your open bill stays running!");
+                        }}
+                        className="mt-2.5 flex w-full items-center justify-center gap-1.5 rounded-xl border border-amber-300 bg-amber-50 py-2.5 text-xs font-bold text-amber-950 transition hover:bg-amber-100"
+                      >
+                        <Plus className="h-4 w-4 text-amber-800" />
+                        Order More &amp; Continue Bill
+                      </button>
                     </>
+                  )}
+                  {unpaidOrders.length === 0 && (
+                    <button
+                      type="button"
+                      onClick={() => setActiveTab("menu")}
+                      className="mt-3 flex w-full items-center justify-center gap-1.5 rounded-xl border border-stone-200 bg-stone-50 py-2.5 text-xs font-bold text-stone-800 transition hover:bg-stone-100"
+                    >
+                      <Plus className="h-4 w-4 text-amber-800" />
+                      Order More Items
+                    </button>
                   )}
                 </section>
 
@@ -1552,7 +1624,9 @@ export function CustomerTableClient({
                                 ? "Cash Requested"
                                 : order.paymentStatus === "upi_pending"
                                   ? "UPI Pending"
-                                  : `₹${order.totalAmount}`}
+                                  : order.paymentStatus === "unpaid"
+                                    ? `Open Bill • ₹${order.totalAmount}`
+                                    : `₹${order.totalAmount}`}
                         </span>
                       </div>
 
@@ -1671,7 +1745,18 @@ export function CustomerTableClient({
                       </ul>
 
                       <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-stone-100 pt-2.5">
-                        <div className="flex items-center gap-1.5">
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setCheckoutPaymentMethod("pay_later");
+                              setActiveTab("menu");
+                            }}
+                            className="inline-flex items-center gap-1 rounded-lg border border-amber-300 bg-amber-50 px-2.5 py-1 text-[11px] font-bold text-amber-950 hover:bg-amber-100"
+                          >
+                            <Plus className="h-3 w-3" />
+                            Order More
+                          </button>
                           <button
                             type="button"
                             onClick={() => handleReorder(order)}
@@ -2337,6 +2422,11 @@ export function CustomerTableClient({
               <p className="text-[11px] font-bold uppercase tracking-wide text-stone-700">
                 Payment Method
               </p>
+              {unpaidOrders.length > 0 && (
+                <p className="rounded-lg bg-amber-100/80 px-2.5 py-1.5 text-[11px] font-medium text-amber-950">
+                  Open Running Bill: <strong>₹{unpaidTotal} Due</strong> ({unpaidOrders.length} orders). Choose <strong>Continue Bill</strong> to add this to your tab &amp; pay together later.
+                </p>
+              )}
               <div className="grid grid-cols-2 gap-2">
                 <button
                   type="button"
@@ -2361,6 +2451,32 @@ export function CustomerTableClient({
                 >
                   <Wallet className="h-4 w-4 text-amber-800" />
                   Pay in Cash
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setCheckoutPaymentMethod("pay_later");
+                    setCheckoutSplitEnabled(false);
+                  }}
+                  className={`col-span-2 flex flex-col items-center justify-center rounded-xl border px-3 py-2 text-xs font-bold transition ${
+                    checkoutPaymentMethod === "pay_later"
+                      ? "border-stone-900 bg-stone-900 text-white shadow-xs"
+                      : "border-amber-300 bg-amber-50/70 text-amber-950 hover:bg-amber-50"
+                  }`}
+                >
+                  <span className="inline-flex items-center gap-1.5">
+                    <Receipt className="h-3.5 w-3.5" />
+                    Continue Bill (Pay Later)
+                  </span>
+                  <span
+                    className={`mt-0.5 text-[10px] font-medium ${
+                      checkoutPaymentMethod === "pay_later"
+                        ? "text-stone-300"
+                        : "text-amber-800"
+                    }`}
+                  >
+                    Send to kitchen now &amp; pay combined bill when finished
+                  </span>
                 </button>
               </div>
             </div>
@@ -2406,19 +2522,23 @@ export function CustomerTableClient({
               className={`mt-4 flex w-full items-center justify-center gap-2 rounded-xl py-3.5 text-sm font-bold text-white shadow-md transition disabled:opacity-50 ${
                 checkoutPaymentMethod === "upi"
                   ? "bg-emerald-700 hover:bg-emerald-800"
-                  : "bg-amber-800 hover:bg-amber-900"
+                  : checkoutPaymentMethod === "pay_later"
+                    ? "bg-stone-900 hover:bg-stone-800"
+                    : "bg-amber-800 hover:bg-amber-900"
               }`}
             >
               <ChefHat className="h-4 w-4" />
               {placingOrder
                 ? "Sending to Kitchen & Petpooja..."
-                : checkoutPaymentMethod === "upi"
-                  ? checkoutSplitEnabled
-                    ? `Place Order & Pay Share • ₹${checkoutShareAmount}`
-                    : `Place Order & Pay Online • ₹${cartGrandTotal}`
-                  : checkoutSplitEnabled
-                    ? `Place Split Order (Cash) • ₹${checkoutShareAmount} each`
-                    : `Place Order (Pay Cash) • ₹${cartGrandTotal}`}
+                : checkoutPaymentMethod === "pay_later"
+                  ? `Send to Kitchen & Continue Bill • ₹${cartGrandTotal}`
+                  : checkoutPaymentMethod === "upi"
+                    ? checkoutSplitEnabled
+                      ? `Place Order & Pay Share • ₹${checkoutShareAmount}`
+                      : `Place Order & Pay Online • ₹${cartGrandTotal}`
+                    : checkoutSplitEnabled
+                      ? `Place Split Order (Cash) • ₹${checkoutShareAmount} each`
+                      : `Place Order (Pay Cash) • ₹${cartGrandTotal}`}
             </button>
           </div>
         </div>
@@ -2540,6 +2660,18 @@ export function CustomerTableClient({
                 {payingBusy
                   ? "Confirming..."
                   : "Simulate / Confirm UPI Payment Success"}
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setUpiModal(null);
+                  setCheckoutPaymentMethod("pay_later");
+                  setActiveTab("menu");
+                  showToast("Bill kept open — order more items and pay once at the end!");
+                }}
+                className="w-full rounded-xl border border-amber-300 bg-amber-50 py-2.5 text-xs font-bold text-amber-950 transition hover:bg-amber-100"
+              >
+                + Continue Bill / Order More (Pay Later)
               </button>
             </div>
           </div>

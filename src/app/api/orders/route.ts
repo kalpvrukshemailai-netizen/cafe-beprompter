@@ -51,7 +51,7 @@ export async function POST(req: NextRequest) {
       couponCode?: string;
       manualDiscount?: number;
       discountReason?: string;
-      paymentMethod?: "upi" | "cash" | "card";
+      paymentMethod?: "upi" | "cash" | "card" | "pay_later";
       items: {
         menuItemId: number;
         quantity: number;

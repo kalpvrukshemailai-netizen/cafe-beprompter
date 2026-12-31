@@ -1742,7 +1742,7 @@ export function createOrder(input: {
   couponCode?: string;
   manualDiscount?: number;
   discountReason?: string;
-  paymentMethod?: "upi" | "cash" | "card";
+  paymentMethod?: "upi" | "cash" | "card" | "pay_later";
   items: {
     menuItemId: number;
     quantity: number;
